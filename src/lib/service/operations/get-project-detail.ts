@@ -81,18 +81,15 @@
 //
 // A childless project is structurally stuck: it has no state to transition
 // and no child whose completion would resolve it. `retype_to_task` and
-// `reparent_item` fix that. But repairing an item makes it
-// **transitionable**, which is not the same as **closeable** — an item
-// whose work is already done then meets `merge.requires_commit` and
-// `merge.requires_approving_code_review`, and the second of those has an
-// alternative satisfier (`historical_verification`) that only exists while
-// an environment window is open (`guards/historical-verification-enabled.ts`).
+// `reparent_item` fix that. Repairing an item makes it **transitionable**;
+// closing it then needs `merge.requires_commit`'s evidence and nothing
+// else a person has to supply. A `historical_verification` artifact can
+// additionally be recorded for already-shipped work, but only while an
+// environment window is open (`guards/historical-verification-enabled.ts`).
 //
-// Whether that window is open is a fact only the server can see, and a UI
-// that offered a repair without it would be promising a route that ends in
-// a refusal the user was never warned about. So the answer travels with
-// the read, as `repair.historicalVerificationAvailable`, rather than being
-// guessed on the client or — worse — omitted.
+// Whether that window is open is a fact only the server can see, so the
+// answer travels with the read, as `repair.historicalVerificationAvailable`,
+// rather than being guessed on the client or omitted.
 import { z } from "zod";
 import { defineOperation } from "../operation";
 import type { ServiceContext } from "../context";
@@ -173,18 +170,10 @@ export interface RepairAdvice {
   /** True when this project has no children at all — the condition both repairs address. */
   readonly childless: boolean;
   /**
-   * Whether the merge gate would accept a `historical_verification` in place
-   * of an approving `code_review` right now.
-   *
-   * **This is the difference between a repair that can be finished and one
-   * that dead-ends.** Retyping makes an item transitionable; reaching
-   * `merged` still needs a commit artifact and an approving code review, and
-   * for work that shipped before this installation existed the only honest
-   * route to the second is a `historical_verification` — which exists only
-   * while `ENABLE_HISTORICAL_VERIFICATION` is set. False here means a repair
-   * is still worth doing (the item becomes workable) but that an
-   * already-shipped item cannot be closed on it, and the UI must say so
-   * before the user commits.
+   * Whether a `historical_verification` can be recorded for already-shipped
+   * work right now — it exists only while `ENABLE_HISTORICAL_VERIFICATION`
+   * is set. Closing never requires one, so this only decides whether the
+   * repair offer mentions it.
    */
   readonly historicalVerificationAvailable: boolean;
 }

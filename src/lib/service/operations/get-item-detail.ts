@@ -450,11 +450,9 @@ export const getItemDetail = defineOperation({
     const artifactRows = await ctx.db.$queryRawUnsafe<RawArtifactRow[]>(
       // `createdByType` is selected because it is the difference between a
       // review a person signed and one an agent wrote, which is the exact
-      // question `merge.requires_authorisation` decides a merge on. It was
-      // written by one operation and read by one guard, and surfaced to
-      // nobody — so the fact that decides whether a merge gate means anything
-      // was invisible to every human and agent reading the item back. A
-      // record that cannot be read is not an audit trail.
+      // question a recorded `merge_approval` rests on. Left out of the
+      // response it would be invisible to every human and agent reading the
+      // item back. A record that cannot be read is not an audit trail.
       //
       // `"seq" ASC` breaks a same-millisecond `createdAt` tie by insertion
       // order rather than leaving it to whatever order Postgres happens to

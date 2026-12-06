@@ -8,9 +8,8 @@
 // because of it, and the third loses data rather than merely blocking:
 //
 //   1. The profile picker (§8a) hard-gates the UI on a table with no rows.
-//   2. `merge.requires_authorisation` needs a *person* to record an
-//      approving `code_review` artifact, so no `needs_approval` item could
-//      reach `merged`.
+//   2. A `merge_approval` is person-only, so with no person rows there was
+//      nobody who could record one.
 //   3. `create_item` accepts `originPersonId` with `originType: "person"`
 //      and verifies the person exists — unsatisfiable with no way to mint
 //      one, so every item had to claim `source` or `auto` origin even when

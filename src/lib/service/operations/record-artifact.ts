@@ -196,7 +196,7 @@ const inputSchema = z
      * work (§6d). A squash merge, a rebase, an amend.
      *
      * This is what makes the merge gate satisfiable under a squash-merge
-     * workflow. The gate wants an approving review at the tip; a squash
+     * workflow. An approving review is read against the tip; a squash
      * produces a sha that did not exist when the review happened and cannot
      * have been reviewed. Recording "this landed sha is that reviewed sha,
      * rewritten" lets the approval carry forward onto the commit it actually
@@ -368,10 +368,9 @@ interface LiveAssignmentRow {
  * wins over the assignment, because a person can perfectly well record a
  * review from a session an agent is holding, and the artifact should say so.
  *
- * This is not a formality. `merge.requires_authorisation` reads
- * `created_by_type` to decide whether a human authorised the merge on an item
- * whose `merge_authority` is `needs_approval` — so a wrong answer here is the
- * difference between a merge gate that means something and one that does not.
+ * This is not a formality. `created_by_type` is what makes a `merge_approval`
+ * a person's decision rather than an agent's, so a wrong answer here is the
+ * difference between a record that means something and one that does not.
  * That is exactly why this operation will not *guess* a `person`: with no
  * assignment and nothing stated, it refuses rather than defaulting.
  */
@@ -554,7 +553,7 @@ const RECORD_ARTIFACT_CONTRACT = {
       rule:
         "An artifact must record who produced it: pass both, or a `sessionId` holding a live " +
         "assignment on the item to be credited from. Never guessed — `createdByType` is what " +
-        "`merge.requires_authorisation` reads to decide a human authorised the merge.",
+        "makes a `merge_approval` (accepted only from a person) mean a person gave it.",
     },
     {
       fields: ["commitSha", "artifactKind"],
@@ -564,7 +563,7 @@ const RECORD_ARTIFACT_CONTRACT = {
       fields: ["commitSha"],
       rule:
         `When set, commitSha must be ${MIN_COMMIT_SHA_LENGTH}-40 lowercase hex characters — a ` +
-        "real or abbreviated git commit id. The merge-authorising guard does prefix matching on " +
+        "real or abbreviated git commit id. The merge guards do prefix matching on " +
         "this value, so it must not be an arbitrary string.",
     },
     {
@@ -576,7 +575,7 @@ const RECORD_ARTIFACT_CONTRACT = {
       rule:
         "Both fields accept a sha, but only `commitSha` is ever read as evidence. Every gate " +
         "that asks which commit an artifact covers — `artifact.evidence_at_tip`, " +
-        "`merge.requires_approving_code_review`, `merge.requires_authorisation` — reads " +
+        "`merge.requires_approving_code_review` — reads " +
         "`commitSha` and nothing else; `ref` is a free-text pointer no gate consults. So a " +
         "review, override or approval that names its commit in `ref` while leaving `commitSha` " +
         "unset is stored without complaint, and every later check that could have credited it " +
@@ -1006,17 +1005,13 @@ export const recordArtifact = defineOperation({
     const { createdByType, createdById, assignmentId } = await resolveCreator(ctx, input);
 
     // **Only a person may record a merge_approval.** This is the one kind
-    // whose entire meaning is WHO made it: it is the evidence
-    // `merge_authority = needs_approval` requires, and an agent recording one
-    // would be the held item authorising its own merge — precisely the
-    // failure the kind exists to prevent.
+    // whose entire meaning is WHO made it: it is a person's recorded decision
+    // that work may land, and an agent recording one would be an item
+    // authorising its own merge. Nothing requires one to close work; this
+    // only keeps the record honest when someone chooses to make it.
     //
-    // Refused at the write rather than ignored at the gate, though the gate
-    // re-checks it too. An artifact silently accepted and then never counted
-    // is worse than one rejected: the caller believes the decision is on the
-    // record, the board shows a row that looks like an approval, and the
-    // refusal it actually gets at merge time names a requirement it will
-    // reasonably believe is already met.
+    // Refused at the write rather than accepted and ignored: a row that
+    // looks like a person's approval but is not one is worse than no row.
     //
     // `resolveCreator` has already established that a `person` here names a
     // real `Person` row, so this cannot be satisfied by asserting the string.
@@ -1025,8 +1020,7 @@ export const recordArtifact = defineOperation({
         "Only a person can record a merge_approval — it is the recorded decision of a human " +
           "that this work may land, and an agent recording one would be authorising its own " +
           'merge. Pass createdByType: "person" with the approving person\'s createdById, or ' +
-          "hold an assignment on the item as a person. If no human decision has been made, the " +
-          "item is correctly still held.",
+          "hold an assignment on the item as a person.",
         { fields: ["createdByType", "artifactKind"] },
       );
     }

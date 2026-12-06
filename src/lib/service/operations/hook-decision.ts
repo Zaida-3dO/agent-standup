@@ -48,11 +48,10 @@
 // calls are now refused *when the server does answer*, which is exactly the
 // case fail-open was never about.
 //
-// The residual risk is stated rather than hidden: during an outage an
-// unreviewed merge would go through. That is accepted, because the guard it
-// bypasses is not the only one — `transition_item` still refuses to move an
-// item to `merged` without an approving review at tip, and that refusal
-// happens in a transaction rather than in a hook that may not be installed.
+// The residual risk is stated rather than hidden: during an outage a call
+// the hook would have commented on goes through unremarked. That is
+// accepted, because the board's own checks on completing an item run in a
+// transaction rather than in a hook that may not be installed.
 //
 // ── What it costs, which is the reason for the shape of `assembleContext` ──
 //

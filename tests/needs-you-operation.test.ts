@@ -211,7 +211,7 @@ describeIfDb("get_needs_you against Postgres", () => {
       expect(ids).not.toContain(timed.id);
     });
 
-    it("admits an in_review item only when its merge authority needs a person", async () => {
+    it("never admits an in_review item for its merge authority — no card asks for a merge approval", async () => {
       const me = await createPerson("nyu-me-2");
       const needsApproval = await createItem({ area: "nyu-review" });
       const preApproved = await createItem({ area: "nyu-review" });
@@ -221,9 +221,20 @@ describeIfDb("get_needs_you against Postgres", () => {
       await shape(agentJudgement.id, { state: "in_review", mergeAuthority: "agent_judgement" });
 
       const ids = await idsFor(me);
-      expect(ids).toContain(needsApproval.id);
+      expect(ids).not.toContain(needsApproval.id);
       expect(ids).not.toContain(preApproved.id);
       expect(ids).not.toContain(agentJudgement.id);
+    });
+
+    it("does not admit an in_review item for lacking an approving review or a merge_approval", async () => {
+      const me = await createPerson("nyu-me-2b");
+      const item = await createItem({ area: "nyu-review" });
+      await shape(item.id, { state: "in_review", mergeAuthority: "needs_approval" });
+      await recordCommit(item.id, "4444444444444444444444444444444444444444");
+
+      const result = await needsYou({ personId: me, limit: 200 });
+      expect(result.items.map((candidate) => candidate.id)).not.toContain(item.id);
+      expect(result.items.some((candidate) => candidate.reason === "needs_approval")).toBe(false);
     });
 
     it("admits every plan_review item outright, whatever its merge authority", async () => {
@@ -262,7 +273,7 @@ describeIfDb("get_needs_you against Postgres", () => {
       });
       await shape(review.id, {
         state: "in_review",
-        mergeAuthority: "needs_approval",
+        needsVisualReview: true,
         archivedAt: new Date().toISOString(),
       });
       await shape(plan.id, { state: "plan_review", archivedAt: new Date().toISOString() });
@@ -283,7 +294,7 @@ describeIfDb("get_needs_you against Postgres", () => {
         blockedOnType: "person",
         blockedOnPersonId: me,
       });
-      await shape(review.id, { state: "in_review", mergeAuthority: "needs_approval" });
+      await shape(review.id, { state: "in_review", needsVisualReview: true });
       await shape(plan.id, { state: "plan_review" });
 
       const ids = await idsFor(me);
@@ -304,13 +315,13 @@ describeIfDb("get_needs_you against Postgres", () => {
         blockedOnType: "person",
         blockedOnPersonId: me,
       });
-      await shape(review.id, { state: "in_review", mergeAuthority: "needs_approval" });
+      await shape(review.id, { state: "in_review", needsVisualReview: true });
       await shape(plan.id, { state: "plan_review" });
 
       const result = await needsYou({ personId: me, limit: 200 });
       const byId = new Map(result.items.map((item) => [item.id, item.reason]));
       expect(byId.get(blocked.id)).toBe("blocked_on_you");
-      expect(byId.get(review.id)).toBe("needs_approval");
+      expect(byId.get(review.id)).toBe("needs_visual_review");
       expect(byId.get(plan.id)).toBe("plan_review");
     });
   });
@@ -519,7 +530,11 @@ describeIfDb("get_needs_you against Postgres", () => {
     it("carries the four fields a row draws beyond the summary, so no caller needs full", async () => {
       const me = await createPerson("nyu-me-13");
       const item = await createItem({ area: "nyu-fields" });
-      await shape(item.id, { state: "in_review", mergeAuthority: "needs_approval" });
+      await shape(item.id, {
+        state: "in_review",
+        needsVisualReview: true,
+        mergeAuthority: "needs_approval",
+      });
       const result = await needsYou({ personId: me, limit: 200 });
       const row = result.items.find((candidate) => candidate.id === item.id) as
         NeedsYouSummaryRecord | undefined;
@@ -564,7 +579,6 @@ describeIfDb("get_needs_you against Postgres", () => {
       await shape(item.id, {
         state: "in_review",
         needsVisualReview: true,
-        // Explicitly NOT needs_approval, which takes precedence.
         mergeAuthority: "agent_judgement",
       });
 
@@ -586,12 +600,9 @@ describeIfDb("get_needs_you against Postgres", () => {
       expect(await idsFor(me)).not.toContain(item.id);
     });
 
-    it("admits an item needing BOTH once only, under needs_approval", async () => {
-      // The disjointness the UNION ALL depends on. Without the
-      // `mergeAuthority <> needs_approval` exclusion on the visual arm this
-      // row matches two arms, appears twice, and is counted twice in
-      // `total` — so the badge and the list would both be wrong, and the
-      // screen would draw two different controls for one item.
+    it("admits a needs_approval item that also needs a look once only, under needs_visual_review", async () => {
+      // The merge authority is not an arm of its own, so it cannot make the
+      // row match twice; only the visual flag admits it.
       const me = await createPerson("nyu-vis-3");
       const item = await createItem({ area: "nyu-visual-both" });
       await shape(item.id, {
@@ -603,11 +614,10 @@ describeIfDb("get_needs_you against Postgres", () => {
       const result = await needsYou({ personId: me, limit: 200 });
       const matching = result.items.filter((candidate) => candidate.id === item.id);
       expect(matching).toHaveLength(1);
-      // The merge decision is the blocking one, so it is what surfaces.
-      expect((matching[0] as NeedsYouSummaryRecord).reason).toBe("needs_approval");
+      expect((matching[0] as NeedsYouSummaryRecord).reason).toBe("needs_visual_review");
     });
 
-    it("counts an item needing both exactly once in total", async () => {
+    it("counts a needs_approval item that also needs a look exactly once in total", async () => {
       const me = await createPerson("nyu-vis-4");
       const item = await createItem({ area: "nyu-visual-count" });
       await shape(item.id, {
@@ -629,7 +639,7 @@ describeIfDb("get_needs_you against Postgres", () => {
     it("is null for an item with no commit recorded", async () => {
       const me = await createPerson("nyu-tip-1");
       const item = await createItem({ area: "nyu-tip" });
-      await shape(item.id, { state: "in_review", mergeAuthority: "needs_approval" });
+      await shape(item.id, { state: "in_review", needsVisualReview: true });
 
       const result = await needsYou({ personId: me, limit: 200 });
       const row = result.items.find((candidate) => candidate.id === item.id);
@@ -639,7 +649,7 @@ describeIfDb("get_needs_you against Postgres", () => {
     it("reports the newest commit, which is what an approval is pinned to", async () => {
       const me = await createPerson("nyu-tip-2");
       const item = await createItem({ area: "nyu-tip" });
-      await shape(item.id, { state: "in_review", mergeAuthority: "needs_approval" });
+      await shape(item.id, { state: "in_review", needsVisualReview: true });
       await recordCommit(
         item.id,
         "1111111111111111111111111111111111111111",
@@ -664,7 +674,7 @@ describeIfDb("get_needs_you against Postgres", () => {
       const me = await createPerson("nyu-tip-3");
       const mine = await createItem({ area: "nyu-tip" });
       const other = await createItem({ area: "nyu-tip" });
-      await shape(mine.id, { state: "in_review", mergeAuthority: "needs_approval" });
+      await shape(mine.id, { state: "in_review", needsVisualReview: true });
       await recordCommit(other.id, "3333333333333333333333333333333333333333");
 
       const result = await needsYou({ personId: me, limit: 200 });

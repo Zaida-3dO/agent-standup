@@ -776,22 +776,19 @@ describe("the intervention registry is consulted, and can refuse a call", () => 
     defaultBranch: "main",
   };
 
-  it("warns loudly about a merge with no approval at the tip, and lets it through", async () => {
+  it("detects a merge with no approval at the tip, says nothing, and lets it through", async () => {
     const answer = await callAgainst(
       { claim: CLAIM, commits: [{ commitSha: "aaa" }], approvals: [] },
       { eventType: "PreToolUse", sessionId: "s1", tool: "Bash", command: "git merge feature" },
     );
 
-    // The conversion's shape: the merge is not refused, and the warning
-    // travels. This entry was `block-overridable`; it is a nudge now, and
-    // the detection narrowing that keeps its message true is asserted in
-    // `interventions-registry.test.ts`.
+    // Closing work does not wait on a recorded review, so this entry is
+    // level `nothing`: the situation is detected and recorded as a finding,
+    // the merge is not refused, and the session is told nothing. The
+    // detection narrowing is asserted in `interventions-registry.test.ts`.
     expect(answer.decision).toBe("allow");
     expect(answer.findings.map((finding) => finding.id)).toContain("merge-without-approval-at-tip");
-    // The reason is still the sentence the session reads. A warned call
-    // with a null reason is silence with a green light — which is the thing
-    // the hook was built to stop happening.
-    expect(answer.reason).toBeTruthy();
+    expect(answer.reason).toBeNull();
   });
 
   it("allows the same merge once an approval names the tip commit", async () => {
@@ -811,12 +808,12 @@ describe("the intervention registry is consulted, and can refuse a call", () => 
     expect(answer.findings).toEqual([]);
   });
 
-  it("warns on an approval for an earlier commit than the tip", async () => {
+  it("detects an approval for an earlier commit than the tip, and says nothing", async () => {
     // Reviewed, then changed. The approval exists and is real; it is just
     // not about the code being merged. Exactly one of the merge entries
-    // speaks, and the split of which half is pinned in
+    // records it, and the split of which half is pinned in
     // `interventions-registry.test.ts` — what this case owns is that the
-    // merge is not refused and the warning rides the answer instead.
+    // merge is not refused and nothing is said about it.
     const answer = await callAgainst(
       {
         claim: CLAIM,
@@ -830,7 +827,7 @@ describe("the intervention registry is consulted, and can refuse a call", () => 
     expect(answer.findings.map((finding) => finding.id)).toEqual([
       expect.stringMatching(/^merge-with/),
     ]);
-    expect(answer.reason).toBeTruthy();
+    expect(answer.reason).toBeNull();
   });
 
   it("warns about a `gh pr merge`, which is how work actually lands", async () => {

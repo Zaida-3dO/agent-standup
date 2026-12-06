@@ -499,14 +499,12 @@ describeIfDb("review_evidence_override (§6c-bis), against Postgres", () => {
       expect(await readState(id)).toBe("merged");
     });
 
-    it("warns when no override and no review exist — the merge lands anyway", async () => {
+    it("says nothing when no override and no review exist — the merge lands without either", async () => {
       const id = await createTask("in_review");
       await createArtifact({ itemId: id, kind: "commit", commitSha: "b".repeat(40) });
 
       const nudges = await appliedNudges(id, "merged", mergeGuards());
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
-      expect(nudges[0]?.message).toContain("No approved code_review");
+      expect(nudges).toEqual([]);
       expect(await readState(id)).toBe("merged");
     });
   });
@@ -514,14 +512,10 @@ describeIfDb("review_evidence_override (§6c-bis), against Postgres", () => {
   // ── The boundaries. The reason this file exists. ───────────────────────
 
   describe("the boundaries — what an override must never be able to do", () => {
-    it("does NOT satisfy merge.requires_authorisation on a needs_approval item", async () => {
-      // The load-bearing distinction in this whole area: an override widens
-      // what counts as review EVIDENCE, never who may AUTHORISE a merge. An
-      // agent may not supply a person's decision. The clause nudges rather
-      // than refuses now, so the forgery proof is that a review-evidence
-      // override leaves the authorisation warning sounding: if this ever
-      // goes silent, the escape hatch has become a way to forge
-      // authorisation.
+    it("is not a person's decision, and none is asked for on a needs_approval item", async () => {
+      // An override widens what counts as review EVIDENCE; it is never a
+      // person's merge decision. Completing as merged waits on no such
+      // decision, so the authorisation clause is silent with or without one.
       const id = await createTask("in_review", "needs_approval");
       await createArtifact({ itemId: id, kind: "commit", commitSha: "b".repeat(40) });
       await createArtifact({
@@ -535,13 +529,7 @@ describeIfDb("review_evidence_override (§6c-bis), against Postgres", () => {
       reg.register(mergeRequiresAuthorisationGuard);
 
       const nudges = await appliedNudges(id, "merged", reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
-      // Warning, not person-only gate — and worded by role, never naming an
-      // individual. The override is called out as no substitute in the
-      // sentence itself.
-      expect(nudges[0]?.message).toContain("human approval is recommended");
-      expect(nudges[0]?.message).toContain("never who may authorise");
+      expect(nudges).toEqual([]);
       expect(await readState(id)).toBe("merged");
     });
 

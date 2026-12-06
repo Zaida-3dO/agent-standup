@@ -258,24 +258,16 @@ export function blockedReasonText(blocked: BlockedDescendant): string {
 // a project, which gives it a state of its own — and at that point it *is*
 // workable.
 //
-// **What it is not is closeable.** Reaching `merged` needs a commit
-// artifact and an approving code review at the current review round and tip
-// commit. For an item whose work shipped long ago there is no reviewer who
-// could honestly write one. The product's answer is a
-// `historical_verification` artifact — an inspection of already-merged code,
-// recorded permanently as an inspection rather than as a review — and the
-// merge gate accepts it **only while a deployment-level window is open**.
+// Reaching `merged` needs a commit artifact (or a stated proof on the
+// transition); it does not need a code review or a person's approval. For
+// an item whose work shipped long ago, a `historical_verification` artifact
+// — an inspection of already-merged code, recorded permanently as an
+// inspection rather than as a review — is still available while a
+// deployment-level window is open, and is optional either way.
 //
-// So there are two genuinely different outcomes, and which one applies is
-// not something the client can work out:
-//
-//   - Window open → repair, then record a verification, then close.
-//   - Window shut → repair makes the item workable and **it still cannot be
-//     closed**. That is worth doing for live work and is a dead end for work
-//     that is already finished.
-//
-// Offering the repair without that distinction is precisely the failure the
-// task names: promising in the UI what the state machine will then refuse.
+// So the offer says what closing needs, and mentions the verification only
+// when the server says it can be recorded: the page must not promise
+// anything the state machine will refuse.
 
 /** What the page should say about repairing this project, and how strongly. */
 export interface RepairOffer {
@@ -311,25 +303,18 @@ export function repairOfferFor(repair: RepairAdvice): RepairOffer {
       applicable: true,
       achieves,
       limit:
-        "Closing it still needs evidence: a recorded commit, and either an approving code review or — " +
-        "for work that shipped before this installation existed — a historical_verification naming the " +
-        "commit it was checked against and what was inspected.",
+        "Closing it needs a recorded commit; no review or approval is required. For work that shipped " +
+        "before this installation existed, a historical_verification naming the commit it was checked " +
+        "against and what was inspected can be recorded as well.",
       deadEndsForFinishedWork: false,
     };
   }
   return {
     applicable: true,
     achieves,
-    // The honest version, and deliberately blunt. A user who repairs a
-    // shipped item expecting to close it and cannot is worse off than one
-    // who was told first: they have changed live data for nothing and have
-    // to work out why the refusal happened.
     limit:
-      "Repair makes this item transitionable — it does NOT make it closeable. Merging still requires a " +
-      "recorded commit and an approving code review at the current tip. If this item's work already " +
-      "shipped, there is no reviewer who can honestly approve it, and the alternative (a " +
-      "historical_verification artifact) is not enabled on this deployment — so it will be repaired but " +
-      "still cannot be closed. Repair it to make it workable; do not repair it expecting to close it.",
-    deadEndsForFinishedWork: true,
+      "Repair makes this item transitionable. Closing it then needs a recorded commit; no review or " +
+      "approval is required.",
+    deadEndsForFinishedWork: false,
   };
 }

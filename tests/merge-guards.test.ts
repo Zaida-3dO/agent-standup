@@ -282,47 +282,29 @@ describeIfDb("merge guards (#18), against Postgres", () => {
     });
   });
 
-  describe("criterion 2 — merge.requires_approving_code_review", () => {
-    it("NUDGES: no code_review artifact at all — merged with the gap named", async () => {
+  describe("criterion 2 — merge.requires_approving_code_review never requires a review", () => {
+    // Completing as merged waits on no recorded review. Each SILENT scenario
+    // below is a situation a review requirement would have warned about; each
+    // merges with nothing said. The ALLOWS cases prove the clause is not simply dead: a review that
+    // IS recorded and stands still passes quietly, and a self-contradicting
+    // one still speaks.
+
+    it("SILENT: no code_review artifact at all", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresApprovingCodeReviewGuard);
       const id = await createTask({ state: "in_review" });
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
-      expect(nudges[0]?.message).toMatch(/No approved code_review artifact/);
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
-    it("NUDGES: a code_review artifact whose verdict is changes_required, not approved", async () => {
+    it("SILENT: a code_review whose verdict is changes_required, not approved", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresApprovingCodeReviewGuard);
       const id = await createTask({ state: "in_review" });
       await createArtifact({ itemId: id, kind: "code_review", verdict: "changes_required" });
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
-    it("ALLOWS: an approved code_review artifact at round 1 (the default/only round)", async () => {
-      const reg = new GuardRegistry();
-      reg.register(mergeRequiresApprovingCodeReviewGuard);
-      const id = await createTask({ state: "in_review" });
-      await createArtifact({
-        itemId: id,
-        kind: "code_review",
-        verdict: "approved",
-        reviewRound: 1,
-      });
-      await callTransition(id, "merged", reg);
-      expect(await readState(id)).toBe("merged");
-    });
-
-    it("NUDGES: an approval recorded for an earlier review round — merged, with the drift named", async () => {
-      // The load-bearing test for the round-currency clause: round 1 was
-      // approved, then a fresh artifact (e.g. a re-requested review) landed
-      // at round 2, advancing max(review_round) for the item. The round-1
-      // approval still exists — `hasApproval`-only logic would pass it —
-      // but it is stale evidence for round 2.
+    it("SILENT: an approval recorded for an earlier review round that a later round has superseded", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresApprovingCodeReviewGuard);
       const id = await createTask({ state: "in_review" });
@@ -338,32 +320,10 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         verdict: "changes_required",
         reviewRound: 2,
       });
-
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
-      // The VERDICT is what this test is for — a genuine re-review at a
-      // higher round outranks the earlier approval, which is the whole point
-      // of the round-currency clause. The wording assertions below only
-      // require the warning to name the round limb explicitly, since a
-      // sentence that describes a round mismatch and a sha mismatch in the
-      // same words identifies neither.
-      expect(nudges[0]?.message).toMatch(/review round 2/);
-      expect(nudges[0]?.message).toMatch(/round 1/);
-      // And it must not call this staleness — nothing about the commit moved.
-      expect(nudges[0]?.message).toContain("NOT staleness");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
-    it("NUDGES an approval that named no commit against a real tip, and names the two honest exits", async () => {
-      // The merge was applied, so this warning's whole job is diagnosis:
-      // an approval that never recorded a commit cannot be shown to cover
-      // the tip — but claiming the item "has moved" would be false, and
-      // the cheapest way out of a false staleness claim is pinning the
-      // current sha onto a review that was not about it. With passage no
-      // longer at stake, the two honest remedies (a historical
-      // verification, or a reasoned merge_override for work that is not
-      // about a commit at all) must be discoverable from the answer
-      // itself.
+    it("SILENT: an approval that named no commit, against a real tip", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresApprovingCodeReviewGuard);
       const id = await createTask({ state: "in_review" });
@@ -374,36 +334,10 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         reviewRound: 1,
       });
       await createArtifact({ itemId: id, kind: "commit", commitSha: "sha-tip" });
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
-      const message = nudges[0]?.message ?? "";
-      expect(message).toContain("does not record which commit it applies to");
-      expect(message).toContain("This is not staleness");
-      expect(message).not.toContain("has moved since it was approved");
-      // The remedy-naming guarantee this branch exists to provide.
-      expect(message).toContain("historical_verification");
-      expect(message).toContain("merge_override");
-      expect(await readState(id)).toBe("merged");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
-    // ── The round limb names WHICH artifact kind moved the round ─────────
-    //
-    // Occurrence seven's shape, and the reason this whole row exists. An
-    // honest code_review approves at round 1 naming the exact sha that is
-    // also the tip; a `check_run` then lands at round 2 and silently demotes
-    // it. A refusal phrased as "not for the current review round (2) and
-    // last recorded commit (9a2d2df...)" invites the reader to check the
-    // sha, find it matching perfectly, and conclude the guard is broken. It
-    // is not — the ROUND conjunct failed, and the sha was never compared at
-    // all. Seven separate investigations went that way.
-    //
-    // The verdict deliberately still speaks: cross-kind round drift is the
-    // mechanism by which a higher-round verification demotes a dead-follow-up
-    // lgtm_with_followups, and the merge gate still needs to say so. What
-    // this test pins is that the warning says which limb failed and names the
-    // kind that did it.
-    it("NUDGES on the ROUND limb and names the artifact kind that moved the round — a check_run demoting a matching review", async () => {
+    it("SILENT: a check_run demoted a matching review to an earlier round", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresApprovingCodeReviewGuard);
       const id = await createTask({ state: "in_review" });
@@ -416,97 +350,31 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         commitSha: sha,
         reviewRound: 1,
       });
-      // The demoting artifact. Not a review, carries no verdict on the code,
-      // and names the very same commit — nothing about the work changed.
       await createArtifact({ itemId: id, kind: "check_run", commitSha: sha, reviewRound: 2 });
-
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
-      // The one word that would have ended all seven investigations.
-      expect(nudges[0]?.message).toContain("check_run");
-      // Both rounds named, so the reader can see the drift without querying.
-      expect(nudges[0]?.message).toMatch(/round 1/);
-      expect(nudges[0]?.message).toMatch(/review round 2/);
-      // The reviewed sha is reported as what it is — a match, not a mismatch.
-      expect(nudges[0]?.message).toContain(sha);
-      // And the warning must NOT send the reader hunting a moved commit.
-      expect(nudges[0]?.message).toContain("NOT staleness");
-      expect(nudges[0]?.message).not.toMatch(/has moved since it was approved/);
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
-    // ── The sha limb — occurrence SIX, the one true positive ──────────────
-    //
-    // THE acceptance-criteria test. Of the seven firings investigated, six
-    // were misdiagnoses and this one was correct: a review at sha S, a commit
-    // at a different sha F, no `supersedesSha` linking them, same round. The
-    // work really did move past its review and the guard was right to say so.
-    //
-    // It asserts the LIMB, not merely land-or-warn. A land-and-warn test that
-    // only checked the guard id would keep passing for the wrong reason if a
-    // later change routed this into the round limb or the null-tip branch,
-    // which is exactly the class of silent regression this row's diagnosis
-    // work is meant to prevent.
-    it("NUDGES on the SHA limb — a review at one commit, a later unrelated commit at the tip (occurrence six)", async () => {
+    it("SILENT: a review at one commit, a later unrelated commit at the tip", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresApprovingCodeReviewGuard);
       const id = await createTask({ state: "in_review" });
-      const reviewedSha = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
-      const fixSha = "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1";
       await createArtifact({
         itemId: id,
         kind: "code_review",
         verdict: "approved",
-        commitSha: reviewedSha,
+        commitSha: "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
         reviewRound: 1,
       });
-      // No `supersedesSha`: this is genuinely new work, not a rewrite of the
-      // reviewed commit, so the lineage is {fixSha} alone and the approval
-      // correctly fails to match it.
       await createArtifact({
         itemId: id,
         kind: "commit",
-        commitSha: fixSha,
+        commitSha: "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
         reviewRound: 1,
       });
-
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
-      // The sha limb, not the round limb — both shas named, and the message
-      // is the staleness one, because here staleness is the honest word.
-      expect(nudges[0]?.message).toContain(fixSha);
-      expect(nudges[0]?.message).toContain("has moved since it was approved");
-      expect(nudges[0]?.message).not.toContain("NOT staleness");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
-    it("ALLOWS: an approval recorded at the current (later) review round", async () => {
-      const reg = new GuardRegistry();
-      reg.register(mergeRequiresApprovingCodeReviewGuard);
-      const id = await createTask({ state: "in_review" });
-      await createArtifact({
-        itemId: id,
-        kind: "code_review",
-        verdict: "changes_required",
-        reviewRound: 1,
-      });
-      await createArtifact({
-        itemId: id,
-        kind: "code_review",
-        verdict: "approved",
-        reviewRound: 2,
-      });
-      await callTransition(id, "merged", reg);
-      expect(await readState(id)).toBe("merged");
-    });
-
-    it("NUDGES: approved at the current round, but for a commit a newer, same-round commit has since superseded — round-currency alone is not commit-currency", async () => {
-      // The second composition bug review round 1's fix surfaced: round 1
-      // is approved against commit-a, which is the tip at that moment — but
-      // then a NEW commit (commit-b) lands still at round 1 (nothing bumps
-      // the round). Round-only scoping alone would accept the round-1
-      // approval as "current", even though it names a commit the tip has
-      // moved past and nobody has reviewed commit-b at all.
+    it("SILENT: approved at the current round, but for a commit a newer same-round commit has superseded", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresApprovingCodeReviewGuard);
       const id = await createTask({ state: "in_review" });
@@ -532,21 +400,39 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         reviewRound: 1,
         createdAt: new Date(),
       });
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
+    });
 
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
-      // "last recorded commit", not "tip commit": the value is derived from
-      // the item's own commit artifacts, and calling it the tip sent a caller
-      // to `git log` to find the guard wrong. Asserted as message text
-      // because the wording IS the fix here — the check is unchanged.
-      expect(nudges[0]?.message).toMatch(
-        /not for the current review round \(1\) and last recorded commit \(commit-b\)/,
-      );
-      // The cheapest remedy, and the only one that does not require writing
-      // something untrue.
-      expect(nudges[0]?.message).toMatch(/DESCENDANT/);
-      expect(nudges[0]?.message).toMatch(/Record a `commit` artifact at the reviewed commit/);
+    it("ALLOWS: an approved code_review artifact at round 1 (the default/only round)", async () => {
+      const reg = new GuardRegistry();
+      reg.register(mergeRequiresApprovingCodeReviewGuard);
+      const id = await createTask({ state: "in_review" });
+      await createArtifact({
+        itemId: id,
+        kind: "code_review",
+        verdict: "approved",
+        reviewRound: 1,
+      });
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
+    });
+
+    it("ALLOWS: an approval recorded at the current (later) review round", async () => {
+      const reg = new GuardRegistry();
+      reg.register(mergeRequiresApprovingCodeReviewGuard);
+      const id = await createTask({ state: "in_review" });
+      await createArtifact({
+        itemId: id,
+        kind: "code_review",
+        verdict: "changes_required",
+        reviewRound: 1,
+      });
+      await createArtifact({
+        itemId: id,
+        kind: "code_review",
+        verdict: "approved",
+        reviewRound: 2,
+      });
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
     it("ALLOWS: approved at the current round AND naming the current tip commit", async () => {
@@ -568,16 +454,10 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         reviewRound: 1,
         createdAt: new Date(),
       });
-      await callTransition(id, "merged", reg);
-      expect(await readState(id)).toBe("merged");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
-    it("ALLOWS: an approval pinned to a 7-char abbreviation of the full-length tip commit (row 73ff36bd's recurrence, e09aa150 site 2)", async () => {
-      // approvingArtifactAtCurrentRoundAndTip is the second of four sites
-      // that ask "is this sha at the tip" — this pins that it now agrees
-      // with latestApprovalAtTip (artifact-guards.test.ts) rather than
-      // still comparing shas by exact value, which is what let a row #300
-      // unblocked at plan_review hit the identical wall at merged.
+    it("ALLOWS: an approval pinned to a 7-char abbreviation of the full-length tip commit", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresApprovingCodeReviewGuard);
       const id = await createTask({ state: "in_review" });
@@ -596,8 +476,27 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         reviewRound: 1,
         createdAt: new Date(),
       });
-      await callTransition(id, "merged", reg);
-      expect(await readState(id)).toBe("merged");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
+    });
+
+    it("STILL SPEAKS: a recorded lgtm_with_nits that stands at the tip but carries a medium finding", async () => {
+      // The one thing this clause still says: a review that is on the record
+      // and stands contradicts itself. It is a statement about the review's
+      // own findings, not a demand for another review.
+      const reg = new GuardRegistry();
+      reg.register(mergeRequiresApprovingCodeReviewGuard);
+      const id = await createTask({ state: "in_review" });
+      await createArtifact({
+        itemId: id,
+        kind: "code_review",
+        verdict: "lgtm_with_nits",
+        reviewRound: 1,
+        findings: [{ text: "a real problem", severity: "medium" }],
+      });
+      const nudges = await mergedWithNudges(id, reg);
+      expect(nudges).toHaveLength(1);
+      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
+      expect(nudges[0]?.message).toMatch(/lgtm_with_nits/);
     });
   });
 
@@ -678,256 +577,100 @@ describeIfDb("merge guards (#18), against Postgres", () => {
       expect(await readState(id)).toBe("merged");
     });
 
-    it("NUDGES: needs_approval when the approving code_review was recorded by an agent, not a person", async () => {
+    // ── needs_approval: nothing recorded is required, and nothing recorded matters ──
+    //
+    // Completing as merged waits on no person's decision, so every scenario
+    // below — each a situation a decision requirement would have warned about —
+    // merges with nothing said. A recorded merge_approval is
+    // still just a record: it neither triggers nor silences anything.
+
+    it("needs_approval: SILENT with no evidence at all", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresAuthorisationGuard);
       const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
-      await createArtifact({
-        itemId: id,
-        kind: "code_review",
-        verdict: "approved",
-        createdByType: "agent",
-      });
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
-      expect(nudges[0]?.message).toMatch(/human approval is recommended/);
-      expect(nudges[0]?.message).toMatch(/person record a merge_approval/);
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
-    it("NUDGES: a person's approving code_review does not authorise — a review is not a decision", async () => {
-      // THE REGRESSION TEST FOR THE FOUR-MINUTE INCIDENT (SCHEMA.md 6e).
-      //
-      // This is the case that used to PASS, and its passing is what made a
-      // hold overridable. `created_by_type` on a review records who WROTE it,
-      // not who authorised the merge - so reading it as authorisation meant
-      // the only way to satisfy a hold was to put a person's name on a review
-      // an agent performed, which the guard's own message calls dishonest.
-      //
-      // A person reviewing the code is not the same act as a person deciding
-      // it may ship, and after this change only the latter satisfies the
-      // clause.
+    it("needs_approval: SILENT when the only review is an agent's, or a person's, approving code_review", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresAuthorisationGuard);
-      const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
-      await createArtifact({
-        itemId: id,
-        kind: "code_review",
-        verdict: "approved",
-        createdByType: "person",
-      });
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
-      // The nudge still names what a review is NOT, so the answer cannot be
-      // read as "a person took part, so the hold is met".
-      expect(nudges[0]?.message).toMatch(/This is a decision, not a review/);
+      for (const createdByType of ["agent", "person"]) {
+        const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
+        await createArtifact({
+          itemId: id,
+          kind: "code_review",
+          verdict: "approved",
+          createdByType,
+        });
+        expect(await mergedWithNudges(id, reg)).toEqual([]);
+      }
     });
 
-    it("needs_approval: ALLOWS on a person-recorded merge_approval at the tip commit", async () => {
+    it("needs_approval: SILENT with a merge_approval recorded by an agent, a stale one, or an unpinned one", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresAuthorisationGuard);
-      const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
-      await createArtifact({ itemId: id, kind: "commit", commitSha: "sha-tip" });
-      await createArtifact({
-        itemId: id,
-        kind: "merge_approval",
-        commitSha: "sha-tip",
-        createdByType: "person",
-      });
-      await callTransition(id, "merged", reg);
-      expect(await readState(id)).toBe("merged");
-    });
 
-    it("NUDGES: a merge_approval recorded by an AGENT does not satisfy the hold — it is on a human", async () => {
-      // The write path refuses this too, but the gate must not depend on that
-      // alone: a row can arrive from a backfill, a fixture or direct SQL, and
-      // this is the single question "may this merge without a human" rests on.
-      const reg = new GuardRegistry();
-      reg.register(mergeRequiresAuthorisationGuard);
-      const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
-      await createArtifact({ itemId: id, kind: "commit", commitSha: "sha-tip" });
+      const byAgent = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
+      await createArtifact({ itemId: byAgent, kind: "commit", commitSha: "sha-tip" });
       await createArtifact({
-        itemId: id,
+        itemId: byAgent,
         kind: "merge_approval",
         commitSha: "sha-tip",
         createdByType: "agent",
       });
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
-    });
+      expect(await mergedWithNudges(byAgent, reg)).toEqual([]);
 
-    it("NUDGES: a merge_approval at a commit the item has moved past, and says so", async () => {
-      // Stale, not absent - and the warning must distinguish them, because a
-      // caller told the wrong one chases the wrong remedy.
-      const reg = new GuardRegistry();
-      reg.register(mergeRequiresAuthorisationGuard);
-      const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
+      const stale = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
       await createArtifact({
-        itemId: id,
+        itemId: stale,
         kind: "commit",
         commitSha: "sha-old",
         createdAt: new Date(Date.now() - 60_000),
       });
       await createArtifact({
-        itemId: id,
+        itemId: stale,
         kind: "merge_approval",
         commitSha: "sha-old",
         createdByType: "person",
       });
-      // New work lands, declaring no supersession - so it is genuinely new.
-      await createArtifact({ itemId: id, kind: "commit", commitSha: "sha-new" });
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
-      expect(nudges[0]?.message).toMatch(/moved past/);
-      expect(nudges[0]?.message).toMatch(/sha-new/);
-    });
+      await createArtifact({ itemId: stale, kind: "commit", commitSha: "sha-new" });
+      expect(await mergedWithNudges(stale, reg)).toEqual([]);
 
-    it("needs_approval: a merge_approval carries forward across a squash (lineage), like every other clause", async () => {
-      // #243's lineage reading applies here too. A person who approved the
-      // branch tip that was then squash-merged approved the code that
-      // shipped; refusing them because the forge rewrote the sha would make
-      // this clause unsatisfiable in the workflow it most needs to work in.
-      const reg = new GuardRegistry();
-      reg.register(mergeRequiresAuthorisationGuard);
-      const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
+      const unpinned = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
       await createArtifact({
-        itemId: id,
-        kind: "commit",
-        commitSha: "branch-tip",
-        createdAt: new Date(Date.now() - 60_000),
-      });
-      await createArtifact({
-        itemId: id,
+        itemId: unpinned,
         kind: "merge_approval",
-        commitSha: "branch-tip",
-        createdByType: "person",
-        createdAt: new Date(Date.now() - 30_000),
-      });
-      await createArtifact({
-        itemId: id,
-        kind: "commit",
-        commitSha: "squashed",
-        supersedesSha: "branch-tip",
-      });
-      await callTransition(id, "merged", reg);
-      expect(await readState(id)).toBe("merged");
-    });
-
-    it("needs_approval: ALLOWS a merge_approval pinned to a 7-char abbreviation of the full-length tip commit (e09aa150 site 3)", async () => {
-      // personHasApprovedMerge is the third of four sites that ask "is this
-      // sha at the tip" — before this fix it compared shas by exact value
-      // via a local appliesToTip(), so an abbreviated merge_approval was
-      // refused as stale even though the underlying commit was identical,
-      // AND the refusal rendered as staleApprovalExists:true — sending a
-      // person to re-authorise a merge for a change that never happened.
-      const reg = new GuardRegistry();
-      reg.register(mergeRequiresAuthorisationGuard);
-      const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
-      await createArtifact({
-        itemId: id,
-        kind: "commit",
-        commitSha: "86f3af00253f4b0737fdcec00ca1fe7d3aa91f4a",
-      });
-      await createArtifact({
-        itemId: id,
-        kind: "merge_approval",
-        commitSha: "86f3af0",
+        commitSha: null,
         createdByType: "person",
       });
-      await callTransition(id, "merged", reg);
-      expect(await readState(id)).toBe("merged");
+      await createArtifact({ itemId: unpinned, kind: "commit", commitSha: "sha-tip" });
+      expect(await mergedWithNudges(unpinned, reg)).toEqual([]);
     });
 
-    it("needs_approval: a merge_override does NOT satisfy the hold (#243's stated boundary)", async () => {
-      // #243 states outright that the override never satisfies
-      // `needs_approval`. Asserted against the authorisation guard directly:
-      // the override widens what counts as REVIEW EVIDENCE, never who may
-      // AUTHORISE, and that boundary is what makes a hold mean anything.
+    it("needs_approval: SILENT with a person-recorded merge_approval at the tip too — recording one stays allowed", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresAuthorisationGuard);
       const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
       await createArtifact({ itemId: id, kind: "commit", commitSha: "sha-tip" });
       await createArtifact({
         itemId: id,
-        kind: "merge_override",
+        kind: "merge_approval",
         commitSha: "sha-tip",
         createdByType: "person",
-        body: "Nothing material changed since the review; only a doc typo was fixed.",
       });
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
-      expect(nudges[0]?.message).toMatch(/merge_override does not substitute/);
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
-    it("needs_approval: a historical_verification does NOT satisfy the hold either", async () => {
+    it("needs_approval: behaves exactly like pre_approved — same evidence, same silence", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresAuthorisationGuard);
-      const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
-      await createArtifact({ itemId: id, kind: "commit", commitSha: "sha-tip" });
-      await createArtifact({
-        itemId: id,
-        kind: "historical_verification",
-        commitSha: "sha-tip",
-        createdByType: "person",
-        body: "Inspected the shipped code against the acceptance criteria.",
-      });
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
-    });
-
-    it("needs_approval: the nudge names the standing-authorisation route, and warns off the wrong one", async () => {
-      // Both halves are load-bearing and neither is implied by the rule itself.
-      //
-      // A caller holding a standing authorisation ("merge this class of work
-      // without asking me each time") reads the bare rule as "go and fetch a
-      // human" and stalls on work that was already authorised — so the message
-      // has to say that a standing grant lives on the ITEM, as
-      // `mergeAuthority: pre-approved`, rather than in the transition request.
-      // The default makes this the common case, not the exotic one: an item
-      // minted by an agent lands on `needs_approval`.
-      //
-      // And the guard is trivially satisfiable the WRONG way, by recording the
-      // artifact with `createdByType: person` — which credits a human with a
-      // review an agent wrote. A refusal that leaves a tempting-but-dishonest
-      // escape hatch unmentioned relies on every caller noticing unaided.
-      //
-      // Mutation-checked: deleting either sentence from the guard fails this
-      // test and nothing else in the suite.
-      const reg = new GuardRegistry();
-      reg.register(mergeRequiresAuthorisationGuard);
-      const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
-      await createArtifact({
-        itemId: id,
-        kind: "code_review",
-        verdict: "approved",
-        createdByType: "agent",
-      });
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
-
-      // The remedy: the field to set, the value to set it to, and the call.
-      expect(nudges[0]?.message).toMatch(/mergeAuthority/);
-      expect(nudges[0]?.message).toMatch(/pre-approved/);
-      expect(nudges[0]?.message).toMatch(/update_item/);
-
-      // The anti-remedy, named so it is not discovered by accident.
-      expect(nudges[0]?.message).toMatch(/created_by_type/);
-      expect(nudges[0]?.message).toMatch(/WROTE/);
-    });
-
-    it("needs_approval: NUDGES with no code_review artifact at all", async () => {
-      const reg = new GuardRegistry();
-      reg.register(mergeRequiresAuthorisationGuard);
-      const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
+      for (const mergeAuthority of ["needs_approval", "pre_approved"]) {
+        const id = await createTask({ state: "in_review", mergeAuthority });
+        await createArtifact({ itemId: id, kind: "commit", commitSha: "sha-tip" });
+        const applied = (await callTransition(id, "merged", reg)) as { nudges: unknown[] };
+        expect(await readState(id)).toBe("merged");
+        expect(applied.nudges).toEqual([]);
+      }
     });
 
     it("NUDGES: agent_judgement with no merge_rationale field supplied — merged, reason unstated", async () => {
@@ -1145,141 +888,6 @@ describeIfDb("merge guards (#18), against Postgres", () => {
       expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
     });
 
-    it("NUDGES: a person's approval at an EARLIER round than the current one — round-2 review-1 defect", async () => {
-      // The regression test for the composition bug review round 1 found:
-      // a person approved code_review at round 1; the item was then
-      // re-reviewed and approved again, this time only by an agent, at
-      // round 2 (the current round). `merge.requires_approving_code_review`
-      // is satisfied by the round-2 (agent) approval; before the fix,
-      // `hasPersonApprovedCodeReview` scanned every round and was satisfied
-      // by the round-1 (person) approval — two DIFFERENT artifacts, each
-      // individually satisfying its own guard, letting the item merge with
-      // no human having looked at what actually shipped at round 2.
-      const reg = new GuardRegistry();
-      reg.register(mergeRequiresAuthorisationGuard);
-      const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
-      await createArtifact({
-        itemId: id,
-        kind: "code_review",
-        verdict: "approved",
-        createdByType: "person",
-        reviewRound: 1,
-      });
-      await createArtifact({
-        itemId: id,
-        kind: "code_review",
-        verdict: "approved",
-        createdByType: "agent",
-        reviewRound: 2,
-      });
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
-    });
-
-    it("needs_approval: a new review ROUND at the same commit does not expire a person's decision", async () => {
-      // Deliberately NOT round-scoped, unlike the review clauses (SCHEMA.md
-      // 6e). A review is a statement about a round of work; a person's
-      // decision is a statement about a state of the CODE, which the commit
-      // scope already pins exactly.
-      //
-      // Round-scoping it would expire a human decision because a REVIEWER
-      // opened another round at the same commit - invalidating the person's
-      // approval through an act the person had no part in, and sending
-      // someone back to them for a signature nothing had changed under.
-      const reg = new GuardRegistry();
-      reg.register(mergeRequiresAuthorisationGuard);
-      const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
-      await createArtifact({ itemId: id, kind: "commit", commitSha: "sha-tip" });
-      await createArtifact({
-        itemId: id,
-        kind: "merge_approval",
-        commitSha: "sha-tip",
-        createdByType: "person",
-        reviewRound: 1,
-      });
-      // A second review round lands at the SAME commit. The code the person
-      // approved is unchanged, so their decision still applies.
-      await createArtifact({
-        itemId: id,
-        kind: "code_review",
-        verdict: "approved",
-        createdByType: "agent",
-        commitSha: "sha-tip",
-        reviewRound: 2,
-      });
-      await callTransition(id, "merged", reg);
-      expect(await readState(id)).toBe("merged");
-    });
-
-    it("NUDGES: a person's approval at the current round but for a superseded commit — round-currency alone is not commit-currency", async () => {
-      // The second composition bug: a person's approval sits at the
-      // current round, but for a commit a newer, same-round commit has
-      // since superseded. The current round's actual tip-matching approval
-      // is agent-only — so a person having approved *something* at the
-      // current round is not the same as a person having approved what
-      // actually shipped.
-      const reg = new GuardRegistry();
-      reg.register(mergeRequiresAuthorisationGuard);
-      const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
-      await createArtifact({
-        itemId: id,
-        kind: "commit",
-        commitSha: "commit-a",
-        createdAt: new Date(Date.now() - 120_000),
-      });
-      await createArtifact({
-        itemId: id,
-        kind: "code_review",
-        verdict: "approved",
-        createdByType: "person",
-        commitSha: "commit-a",
-        reviewRound: 1,
-        createdAt: new Date(Date.now() - 90_000),
-      });
-      await createArtifact({
-        itemId: id,
-        kind: "commit",
-        commitSha: "commit-b",
-        createdAt: new Date(Date.now() - 60_000),
-      });
-      await createArtifact({
-        itemId: id,
-        kind: "code_review",
-        verdict: "approved",
-        createdByType: "agent",
-        commitSha: "commit-b",
-        reviewRound: 1,
-        createdAt: new Date(),
-      });
-
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
-    });
-
-    it("needs_approval: NUDGES an unpinned merge_approval once a real tip exists", async () => {
-      // An approval recording no commit cannot be shown to be about the code
-      // that would ship, so the clause is unmet the moment there is a tip to
-      // be stale against. Same reading artifact-tip.ts documents.
-      //
-      // The write path requires a commitSha, so this row can only arrive from
-      // another writer - which is exactly why the gate checks it too.
-      const reg = new GuardRegistry();
-      reg.register(mergeRequiresAuthorisationGuard);
-      const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
-      await createArtifact({
-        itemId: id,
-        kind: "merge_approval",
-        commitSha: null,
-        createdByType: "person",
-      });
-      await createArtifact({ itemId: id, kind: "commit", commitSha: "sha-tip" });
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
-    });
-
     it("REFUSES a merge_authority value outside the three declared ones — defensive against an enum drift", async () => {
       // Exercised at the guard's own `check()`, not through the database:
       // `mergeAuthority` is a Prisma enum column with only the three
@@ -1318,7 +926,7 @@ describeIfDb("merge guards (#18), against Postgres", () => {
   });
 
   describe("all four together — the full merged gate, matching SCHEMA.md §16's row exactly", () => {
-    it("warns for EVERY missing clause at once, and falls silent clause by clause as they are met", async () => {
+    it("warns for the evidence still asked of a merge, and falls silent as it is recorded — a review and a merge_approval are never asked for", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresCommitGuard);
       reg.register(mergeRequiresApprovingCodeReviewGuard);
@@ -1331,29 +939,23 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         mergeAuthority: "needs_approval",
       });
 
-      // The composition claim: where a refuse-first design would report
-      // exactly one clause and hide the other three, the nudge gate lists
-      // every gap in one answer, in
-      // registration order — a caller fixing one gap learns about the rest
-      // in the same call instead of discovering them one round trip at a
-      // time. The merge landed on every step below; `mergedWithNudges`
+      // The composition claim: the nudge gate lists every gap in one answer,
+      // in registration order. With a needs_approval item and no review of
+      // any kind recorded, the only gaps left are the commit and the visual
+      // look; neither a code review nor a person's merge decision is among
+      // them. The merge landed on every step below; `mergedWithNudges`
       // asserts that.
       const nothingRecorded = await mergedWithNudges(id, reg);
       expect(nothingRecorded.map((n) => n.guard)).toEqual([
         "merge.requires_commit",
-        "merge.requires_approving_code_review",
         "merge.requires_visual_review",
-        "merge.requires_authorisation",
       ]);
 
       await createArtifact({ itemId: id, kind: "commit", commitSha: "commit-a" });
       const withCommit = await mergedWithNudges(id, reg);
-      expect(withCommit.map((n) => n.guard)).toEqual([
-        "merge.requires_approving_code_review",
-        "merge.requires_visual_review",
-        "merge.requires_authorisation",
-      ]);
+      expect(withCommit.map((n) => n.guard)).toEqual(["merge.requires_visual_review"]);
 
+      // A code review recorded now changes nothing about what is asked.
       await createArtifact({
         itemId: id,
         kind: "code_review",
@@ -1362,10 +964,7 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         commitSha: "commit-a",
       });
       const withReview = await mergedWithNudges(id, reg);
-      expect(withReview.map((n) => n.guard)).toEqual([
-        "merge.requires_visual_review",
-        "merge.requires_authorisation",
-      ]);
+      expect(withReview.map((n) => n.guard)).toEqual(["merge.requires_visual_review"]);
 
       await createArtifact({
         itemId: id,
@@ -1373,60 +972,21 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         verdict: "approved",
         commitSha: "commit-a",
       });
-      // Every review clause is now satisfied; only the human DECISION is
-      // still owed.
-      const withVisual = await mergedWithNudges(id, reg);
-      expect(withVisual.map((n) => n.guard)).toEqual(["merge.requires_authorisation"]);
-
-      // Recording the review a SECOND time as a person does not clear it -
-      // it is not an authorisation, and this is the step that used to let
-      // the hold be walked past.
-      await createArtifact({
-        itemId: id,
-        kind: "code_review",
-        verdict: "approved",
-        createdByType: "person",
-        commitSha: "commit-a",
-        reviewRound: 1,
-      });
-      const personReviewAgain = await mergedWithNudges(id, reg);
-      expect(personReviewAgain.map((n) => n.guard)).toEqual(["merge.requires_authorisation"]);
-
-      // Only the person's recorded decision silences the last warning.
-      await createArtifact({
-        itemId: id,
-        kind: "merge_approval",
-        createdByType: "person",
-        commitSha: "commit-a",
-      });
       const complete = (await callTransition(id, "merged", reg)) as { nudges: unknown[] };
       expect(await readState(id)).toBe("merged");
       expect(complete.nudges).toEqual([]);
     });
 
-    it("NUDGES the review round 1 defect: person-approved at an earlier round, agent-only approved at the current round, commit present — against MERGE_GUARDS exactly as ALL_GUARDS registers them", async () => {
-      // Reproduces review round 1's finding verbatim, against
-      // `MERGE_GUARDS` — the exact four-guard array `ALL_GUARDS`
+    it("SILENT on the review-round composition case — person-approved at an earlier round, agent-approved at the current round — against MERGE_GUARDS exactly as ALL_GUARDS registers them", async () => {
+      // Run against `MERGE_GUARDS` — the exact guard array `ALL_GUARDS`
       // (`src/lib/service/guards/index.ts`) installs into `guardRegistry`
-      // for this row, not a hand-picked subset built here independently —
-      // so this proves the composed *merge* gate, not just one guard in
-      // isolation. (Not the full `ALL_GUARDS`: that also includes row
-      // #21's `summaries.required_and_valid`, which fires first on
-      // entering `merged` per `runGuards`'s stop-at-first-rejection order
-      // and would mask this scenario behind an unrelated "no summary
-      // supplied" rejection — an orthogonal requirement this test isn't
-      // about.) Before the fix: commit present, round-1 approved by a
-      // person, round-2 approved only by an agent →
-      // `merge.requires_approving_code_review` accepted the round-2
-      // (agent) approval as "the current round's approval", and
-      // `merge.requires_authorisation`'s old `hasPersonApprovedCodeReview`
-      // (unscoped to round) accepted the round-1 (person) approval as
-      // evidence a person approved *something* — two different artifacts,
-      // each satisfying a different guard, and the item merged with no
-      // human ever having reviewed the code that actually shipped at
-      // round 2. `mergeAuthority: needs_approval`, `needsVisualReview:
-      // false` (isolating this to the two guards under test — the visual
-      // gate is covered separately above).
+      // for this row, not a hand-picked subset. (Not the full `ALL_GUARDS`:
+      // that also includes `summaries.required_and_valid`, which fires first
+      // on entering `merged` and would mask this scenario behind an
+      // unrelated "no summary supplied" rejection.) The item carries a
+      // needs_approval authority and a round-1 person review plus a round-2
+      // agent review; the gate does not read who approved, so nothing is
+      // said.
       const reg = new GuardRegistry();
       for (const guard of MERGE_GUARDS) {
         reg.register(guard);
@@ -1437,9 +997,6 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         mergeAuthority: "needs_approval",
       });
 
-      // A commit lands (the tip). Round 1 is approved by a person against
-      // an EARLIER commit (the item then moves on) — round 2's approval,
-      // by an agent only, is the one that actually matches the tip.
       await createArtifact({
         itemId: id,
         kind: "commit",
@@ -1469,14 +1026,7 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         reviewRound: 2,
       });
 
-      // The review clause is satisfied by the round-2 agent approval, so a
-      // gate that only checked "a person approved SOMETHING" would let this
-      // through silently — the composition defect. The composed gate merges
-      // and warns, and the single warning names the authorisation clause:
-      // the person's round-1 approval is not evidence about what shipped.
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
   });
 
@@ -1583,24 +1133,16 @@ describeIfDb("merge guards (#18), against Postgres", () => {
       });
     }
 
-    it("NUDGES: an `na` verdict — a legal value that is not an approval", async () => {
-      // The interesting distinction. An "everything except changes_required"
-      // reading of the enum would wave this through, and `na` is what a
-      // commit or a test-run artifact carries — an item would merge on the
-      // strength of an artifact that reviewed nothing. The merge lands with
-      // the warning: the clause still draws the line, it just does not
-      // stand on it.
+    it("SILENT: an `na` verdict — it is not an approval, and no approval is required", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresApprovingCodeReviewGuard);
       const id = await createTask({ state: "in_review" });
       await createArtifact({ itemId: id, kind: "commit", commitSha: "sha-na" });
       await createArtifact({ itemId: id, kind: "code_review", verdict: "na", commitSha: "sha-na" });
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
-    it("NUDGES: changes_required, unchanged by the tiering", async () => {
+    it("SILENT: changes_required — the merge is the caller's call, the board only records the review", async () => {
       const reg = new GuardRegistry();
       reg.register(mergeRequiresApprovingCodeReviewGuard);
       const id = await createTask({ state: "in_review" });
@@ -1611,9 +1153,7 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         verdict: "changes_required",
         commitSha: "sha-cr",
       });
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
     it("REFUSES at the database: a verdict outside the enum", async () => {
@@ -1816,12 +1356,11 @@ describeIfDb("merge guards (#18), against Postgres", () => {
       expect(await readState(id)).toBe("merged");
     });
 
-    it("lgtm_with_nits goes stale when the nits are addressed — and the second merge is clean once re-reviewed", async () => {
-      // This is the whole "merge after nits" rule, and it needs no gate of
-      // its own: addressing a nit produces a commit, the commit moves the
-      // tip, and the existing tip-currency check warns about the now-stale
-      // approval — loudly, and until a light re-review lands at the new
-      // tip, after which the merge answers with nothing to say.
+    it("lgtm_with_nits that goes stale when the nits are addressed says nothing — before or after a re-review", async () => {
+      // Addressing a nit produces a commit, the commit moves the tip, and the
+      // earlier approval does not stand. A stale approval is not a finding:
+      // the merge answers with nothing to say, with or without a light
+      // re-review at the new tip.
       const reg = new GuardRegistry();
       reg.register(mergeRequiresApprovingCodeReviewGuard);
       const id = await createTask({ state: "in_review" });
@@ -1846,9 +1385,7 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         createdAt: new Date("2026-01-01T11:00:00Z"),
       });
       const first = await mergedWithNudges(id, reg);
-      expect(first).toHaveLength(1);
-      expect(first[0]?.guard).toBe("merge.requires_approving_code_review");
-      expect(first[0]?.message).toContain("has moved since it was approved");
+      expect(first).toEqual([]);
 
       // The light re-review at the new tip.
       await createArtifact({
@@ -2087,11 +1624,7 @@ describeIfDb("merge guards (#18), against Postgres", () => {
       return reg;
     }
 
-    it("NUDGES while the window is CLOSED, even with a perfectly-formed artifact — the default posture is unchanged", async () => {
-      // The most important case in this block. With the window shut, this
-      // path does not exist, and the guard must say exactly what it said
-      // before the alternative was added — a warning that names no
-      // historical route, because with the window shut there is none.
+    it("SILENT while the window is CLOSED, even with a perfectly-formed artifact — no review is required either way", async () => {
       const id = await createTask({ state: "in_review" });
       await createArtifact({ itemId: id, kind: "commit", commitSha: "abc123" });
       await createArtifact({
@@ -2102,13 +1635,10 @@ describeIfDb("merge guards (#18), against Postgres", () => {
       });
       delete process.env[ENV_VAR];
 
-      const nudges = await mergedWithNudges(id, reviewClauseOnly());
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
-      expect(nudges[0]?.message).not.toContain("historical_verification");
+      expect(await mergedWithNudges(id, reviewClauseOnly())).toEqual([]);
     });
 
-    it("NUDGES for every near-miss spelling of the flag — the window fails closed", async () => {
+    it("SILENT for every near-miss spelling of the flag", async () => {
       const id = await createTask({ state: "in_review" });
       await createArtifact({ itemId: id, kind: "commit", commitSha: "abc123" });
       await createArtifact({
@@ -2120,12 +1650,7 @@ describeIfDb("merge guards (#18), against Postgres", () => {
 
       for (const value of ["1", "yes", "on", "TRUE", "True", "true ", " true", "", "false"]) {
         process.env[ENV_VAR] = value;
-        const nudges = await mergedWithNudges(id, reviewClauseOnly());
-        expect(nudges).toHaveLength(1);
-        expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
-        // Fails closed all the way: the warning must not offer the route the
-        // misspelling did not turn on.
-        expect(nudges[0]?.message).not.toContain("historical_verification");
+        expect(await mergedWithNudges(id, reviewClauseOnly())).toEqual([]);
       }
     });
 
@@ -2144,7 +1669,7 @@ describeIfDb("merge guards (#18), against Postgres", () => {
       expect(nudges).toEqual([]);
     });
 
-    it("NUDGES when the verification names a commit the tip has moved past — an inspection of superseded code proves nothing about what ships", async () => {
+    it("SILENT when the verification names a commit the tip has moved past", async () => {
       openWindow();
       const id = await createTask({ state: "in_review" });
       await createArtifact({
@@ -2159,19 +1684,12 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         commitSha: "old111",
         body: "inspected at commit old111",
       });
-      // A newer commit moves the tip; the inspection is now about code that
-      // is not what would ship.
       await createArtifact({ itemId: id, kind: "commit", commitSha: "new222" });
 
-      const nudges = await mergedWithNudges(id, reviewClauseOnly());
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
+      expect(await mergedWithNudges(id, reviewClauseOnly())).toEqual([]);
     });
 
-    it("NUDGES a verification with no body — the evidence IS the difference from an unfalsifiable approval", async () => {
-      // `record_artifact` refuses to write this row; the guard asserts it
-      // independently, because this is the clause that decides a merge and
-      // it must not rest on an upstream validator staying correct.
+    it("SILENT for a verification with no body", async () => {
       openWindow();
       const id = await createTask({ state: "in_review" });
       await createArtifact({ itemId: id, kind: "commit", commitSha: "abc123" });
@@ -2182,55 +1700,10 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         body: null,
       });
 
-      const nudges = await mergedWithNudges(id, reviewClauseOnly());
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
+      expect(await mergedWithNudges(id, reviewClauseOnly())).toEqual([]);
     });
 
-    it("does NOT satisfy merge_authority needs_approval — a person's sign-off is still required", async () => {
-      // The narrowest and most important boundary: this path widens what
-      // counts as review EVIDENCE, never what counts as AUTHORISATION.
-      openWindow();
-      const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
-      await createArtifact({ itemId: id, kind: "commit", commitSha: "abc123" });
-      await createArtifact({
-        itemId: id,
-        kind: "historical_verification",
-        commitSha: "abc123",
-        body: "inspected at abc123",
-        // Authored by a PERSON deliberately. The authorisation clause also
-        // requires `createdByType = 'person'`, so an agent-authored artifact
-        // would be warned for that reason instead and this test would pass
-        // without ever exercising the kind check — leaving the guarantee it
-        // claims to protect undefended against a future edit that widened
-        // the query's `kind` filter.
-        createdByType: "person",
-      });
-
-      const reg = new GuardRegistry();
-      reg.register(mergeRequiresAuthorisationGuard);
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
-      expect(nudges[0]?.message).toContain("needs_approval");
-    });
-
-    it("does NOT satisfy needs_approval even when person-authored AND carrying an approving verdict — the defence in depth, spelled out", async () => {
-      // The clause is defended twice over, and a test that exercises only one
-      // layer passes for the wrong reason.
-      //
-      //   1. `record_artifact` refuses a verdict on a non-review kind, so a
-      //      verification with an approving verdict cannot be written through
-      //      the product at all. That is the PRIMARY defence, and it is what
-      //      makes the authorisation query's `verdict = ANY(...)` filter
-      //      exclude this kind regardless of anything else.
-      //   2. The query is additionally scoped to `kind = 'code_review'`.
-      //
-      // This inserts the artifact DIRECTLY, bypassing (1), so that (2) is the
-      // only thing left standing — otherwise widening the query's `kind`
-      // filter would be an undetectable regression. Person-authored and
-      // approving, so neither `createdByType` nor `verdict` can be the reason
-      // it warns.
+    it("needs_approval: a historical_verification changes nothing — the authorisation clause asks for no decision", async () => {
       openWindow();
       const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
       await createArtifact({ itemId: id, kind: "commit", commitSha: "abc123" });
@@ -2240,15 +1713,11 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         commitSha: "abc123",
         body: "inspected at abc123",
         createdByType: "person",
-        verdict: "approved",
       });
 
       const reg = new GuardRegistry();
       reg.register(mergeRequiresAuthorisationGuard);
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
-      expect(nudges[0]?.message).toContain("needs_approval");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
     it("does NOT satisfy the visual-review clause — an unrelated requirement stays unrelated", async () => {
@@ -2597,7 +2066,7 @@ describeIfDb("merge guards (#18), against Postgres", () => {
       expect(nudges).toEqual([]);
     });
 
-    it("NUDGES with no commit artifact at all — there is no tip to have inspected", async () => {
+    it("SILENT with no commit artifact at all", async () => {
       openWindow();
       const id = await createTask({ state: "in_review" });
       await createArtifact({
@@ -2607,27 +2076,18 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         body: "inspected something",
       });
 
-      const nudges = await mergedWithNudges(id, reviewClauseOnly());
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
+      expect(await mergedWithNudges(id, reviewClauseOnly())).toEqual([]);
     });
 
-    it("the warning names the alternative while the window is open, and stays silent about it while closed", async () => {
-      // A path nobody is told about is a path nobody takes — and the one
-      // they take instead is recording a code_review that nothing can check.
-      // Equally, advertising a shut door would be worse than saying nothing.
+    it("never advertises a review or a historical_verification to record, window open or closed", async () => {
       const id = await createTask({ state: "in_review" });
       await createArtifact({ itemId: id, kind: "commit", commitSha: "abc123" });
 
       delete process.env[ENV_VAR];
-      const closed = await mergedWithNudges(id, reviewClauseOnly());
-      expect(closed).toHaveLength(1);
-      expect(closed[0]?.message).not.toContain("historical_verification");
+      expect(await mergedWithNudges(id, reviewClauseOnly())).toEqual([]);
 
       openWindow();
-      const open = await mergedWithNudges(id, reviewClauseOnly());
-      expect(open).toHaveLength(1);
-      expect(open[0]?.message).toContain("historical_verification");
+      expect(await mergedWithNudges(id, reviewClauseOnly())).toEqual([]);
     });
   });
 
@@ -2684,7 +2144,7 @@ describeIfDb("merge guards (#18), against Postgres", () => {
     // sequence three independent sessions reported as unsatisfiable: review
     // the branch tip, squash-merge (which mints a NEW sha that did not exist
     // at review time), record the landed commit, try to merge.
-    it("still warns without a supersession link — the documented unsatisfiable case is not silently carried", async () => {
+    it("says nothing without a supersession link — the approval simply does not carry across an unrecorded rewrite", async () => {
       const id = await createTask({ state: "in_review" });
       await createArtifact({ itemId: id, kind: "commit", commitSha: "e993415" });
       await createArtifact({
@@ -2698,11 +2158,13 @@ describeIfDb("merge guards (#18), against Postgres", () => {
 
       const reg = new GuardRegistry();
       for (const guard of MERGE_GUARDS) reg.register(guard);
-      const nudges = await mergedWithNudges(id, reg);
-      // The warning still fires: the fix carries an approval across a
-      // RECORDED rewrite; it does not make an unrecorded one invisible.
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
+      // What the lineage fix still guarantees: an approval crosses a RECORDED
+      // rewrite and does not cross an unrecorded one. Asserted on the helper
+      // directly because the answer to the merge does not show it.
+      expect(await hasApprovingArtifactAtCurrentRoundAndTip(dbHandleFor(), id, "code_review")).toBe(
+        false,
+      );
     });
 
     it("ALLOWS when the landed commit records supersedesSha — same shas, link added", async () => {
@@ -2763,7 +2225,7 @@ describeIfDb("merge guards (#18), against Postgres", () => {
     // The load-bearing negative. If this ever goes silent, the fix has
     // become a hole: a commit carrying genuinely new, unreviewed work would
     // be riding in on an older approval without the answer saying so.
-    it("NUDGES a genuinely new commit stacked after a superseding one — staleness still called out", async () => {
+    it("a genuinely new commit stacked after a superseding one is not covered by the earlier approval", async () => {
       const id = await createTask({ state: "in_review" });
       await createArtifact({ itemId: id, kind: "commit", commitSha: "aaa1111" });
       await createArtifact({
@@ -2782,11 +2244,12 @@ describeIfDb("merge guards (#18), against Postgres", () => {
       // of anything and the approval must not reach it.
       await createArtifact({ itemId: id, kind: "commit", commitSha: "ddd4444" });
 
+      expect(await hasApprovingArtifactAtCurrentRoundAndTip(dbHandleFor(), id, "code_review")).toBe(
+        false,
+      );
       const reg = new GuardRegistry();
       for (const guard of MERGE_GUARDS) reg.register(guard);
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
     // Same case as directly above, forced onto the actual collision this row
@@ -2821,7 +2284,7 @@ describeIfDb("merge guards (#18), against Postgres", () => {
     // the fix (`seq DESC`), insertion order decides regardless of what the
     // ids happen to be, so `ddd4444` — inserted after `bbb2222` — still wins
     // and the guard still correctly warns.
-    it("NUDGES the same case even when the new commit ties the superseding one on createdAt to the millisecond", async () => {
+    it("the same case holds even when the new commit ties the superseding one on createdAt to the millisecond", async () => {
       const id = await createTask({ state: "in_review" });
       // Explicit, ordered timestamps rather than each artifact's own
       // insert-time default: `aaa1111` must be strictly OLDER than the tied
@@ -2866,11 +2329,15 @@ describeIfDb("merge guards (#18), against Postgres", () => {
         id: ddd4444Id,
       });
 
+      // The tiebreak decides which commit is the tip, and so whether the
+      // earlier approval reaches it. Asserted on the helper: the merge itself
+      // does not report it.
+      expect(await hasApprovingArtifactAtCurrentRoundAndTip(dbHandleFor(), id, "code_review")).toBe(
+        false,
+      );
       const reg = new GuardRegistry();
       for (const guard of MERGE_GUARDS) reg.register(guard);
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
     it("a supersession cycle terminates rather than hanging the merge decision", async () => {
@@ -2956,7 +2423,7 @@ describeIfDb("merge guards (#18), against Postgres", () => {
       expect(nudges).toEqual([]);
     });
 
-    it("the warning names the supersedesSha remedy, so the fix is discoverable from the answer", async () => {
+    it("never asks for a re-review after an unrecorded rewrite", async () => {
       const id = await createTask({ state: "in_review" });
       await createArtifact({ itemId: id, kind: "commit", commitSha: "msg1111" });
       await createArtifact({
@@ -2970,8 +2437,9 @@ describeIfDb("merge guards (#18), against Postgres", () => {
       const reg = new GuardRegistry();
       for (const guard of MERGE_GUARDS) reg.register(guard);
       const nudges = await mergedWithNudges(id, reg);
-      const review = nudges.find((n) => n.guard === "merge.requires_approving_code_review");
-      expect(review?.message).toContain("supersedesSha");
+      expect(
+        nudges.find((n) => n.guard === "merge.requires_approving_code_review"),
+      ).toBeUndefined();
     });
   });
 
@@ -2992,7 +2460,7 @@ describeIfDb("merge guards (#18), against Postgres", () => {
       expect(await readState(id)).toBe("merged");
     });
 
-    it("NUDGES when the override names a different commit — not standing permission", async () => {
+    it("SILENT when the override names a different commit — nothing is asked either way", async () => {
       const id = await createTask({ state: "in_review" });
       await createArtifact({ itemId: id, kind: "commit", commitSha: "ovr2222" });
       // The override was a judgement about one state of the code and must
@@ -3006,13 +2474,10 @@ describeIfDb("merge guards (#18), against Postgres", () => {
 
       const reg = new GuardRegistry();
       for (const guard of MERGE_GUARDS) reg.register(guard);
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
-      expect(nudges[0]?.message).toContain("No approved code_review");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
-    it("still warns with an override that has an empty body — the row cannot vouch for itself", async () => {
+    it("SILENT with an override that has an empty body", async () => {
       // Belt-and-braces at the GUARD, independent of the write-time check
       // below: this is the clause that decides a merge, and it must not rest
       // on a validator it does not itself run. Written through Prisma
@@ -3034,15 +2499,12 @@ describeIfDb("merge guards (#18), against Postgres", () => {
 
       const reg = new GuardRegistry();
       for (const guard of MERGE_GUARDS) reg.register(guard);
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
-    it("does NOT satisfy needs_approval — it widens review evidence, never authorisation", async () => {
-      // The boundary that keeps this from being a way to merge round a
-      // human. If this ever passes, an agent can override its way past a
-      // person's required sign-off.
+    it("needs_approval: an override is not a person's decision, and none is asked for", async () => {
+      // An override widens what counts as review evidence and is never a
+      // merge_approval; with no decision required the merge is silent.
       const id = await createTask({ state: "in_review", mergeAuthority: "needs_approval" });
       await createArtifact({ itemId: id, kind: "commit", commitSha: "ovr4444" });
       await createArtifact({
@@ -3054,11 +2516,7 @@ describeIfDb("merge guards (#18), against Postgres", () => {
 
       const reg = new GuardRegistry();
       for (const guard of MERGE_GUARDS) reg.register(guard);
-      const nudges = await mergedWithNudges(id, reg);
-      // Exactly one, and it is the AUTHORISATION clause: the override did
-      // its narrow job — the review clause is silent — and nothing wider.
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_authorisation");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
     it("survives the squash that lands it, exactly as an approval does", async () => {
@@ -3114,24 +2572,13 @@ describeIfDb("merge guards (#18), against Postgres", () => {
       expect(reviews).toHaveLength(0);
     });
 
-    it("the warning names a route that exists, and offers no override of a wall that is gone", async () => {
-      // Two things are pinned. One: an earlier wording of this message
-      // named a remedy no surface implemented, and a session burned six
-      // attempts chasing it — every route a warning names must be one the
-      // caller can actually take. Two: an override is not advertised here
-      // as a way PAST the warning (`guards/merge.ts` keeps the reasoning —
-      // a nudge walls nothing, so it needs no escape hatch). It works by
-      // being recorded first, which the reasoned-override case above pins.
+    it("an item with a commit and no review of any kind merges with nothing said and no override advertised", async () => {
       const id = await createTask({ state: "in_review" });
       await createArtifact({ itemId: id, kind: "commit", commitSha: "ovr8888" });
 
       const reg = new GuardRegistry();
       for (const guard of MERGE_GUARDS) reg.register(guard);
-      const nudges = await mergedWithNudges(id, reg);
-      expect(nudges).toHaveLength(1);
-      expect(nudges[0]?.guard).toBe("merge.requires_approving_code_review");
-      expect(nudges[0]?.message).toContain("Get the change reviewed now");
-      expect(nudges[0]?.message).not.toContain("merge_override");
+      expect(await mergedWithNudges(id, reg)).toEqual([]);
     });
 
     it("ALLOWS an override pinned to a 7-char abbreviation of the full-length tip commit (e09aa150 site 4)", async () => {

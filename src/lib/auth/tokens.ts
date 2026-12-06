@@ -2,14 +2,13 @@
 //
 // ── Why this exists at all: it is the multi-host enabler ─────────────────
 //
-// Every rule this product enforces — a merge needing an approving review at
-// tip, a completion needing a structured summary, a transition needing an
-// approved plan — is application code in the service layer. Postgres does
-// not know those rules exist and cannot be taught them: "allowed only with
-// an approving review at tip" is conditional on state a grant cannot
-// evaluate. A database role can refuse a write to a table; it cannot refuse
-// *this* write to *this* row on the grounds that a review artifact is
-// missing at the item's current round.
+// Every rule this product enforces — a completion needing a structured
+// summary, a transition needing an approved plan — is application code in
+// the service layer. Postgres does not know those rules exist and cannot be
+// taught them: "allowed only with an approved plan at tip" is conditional on
+// state a grant cannot evaluate. A database role can refuse a write to a
+// table; it cannot refuse *this* write to *this* row on the grounds that a
+// plan-review artifact is missing at the item's current round.
 //
 // That gap is the whole argument. Without an authenticated remote path, a
 // client on another host reaches the store the only way left to it — a

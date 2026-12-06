@@ -28,7 +28,9 @@ Two decisions in `record_artifact` are load-bearing and worth knowing before cha
 `reviewRound` defaults to the item's current round, which is what lets the merge gate — it takes
 `max(reviewRound)` across every kind — read a commit at the round its own review is on.
 `createdByType` is resolved from an explicit creator or a live assignment and is **never guessed**,
-because it decides whether a human authorised a merge on a `needs_approval` item.
+because it is what makes a `merge_approval` a person's recorded decision rather than an agent's. Completing
+as merged waits on no recorded approval or review: a missing `code_review` or `merge_approval` produces
+no nudge, whatever the item's `merge_authority`.
 
 `request_review` is a separate operation from recording a review, not an oversight: the two are
 opposite ends of the same exchange, made by different parties at different times, and the event

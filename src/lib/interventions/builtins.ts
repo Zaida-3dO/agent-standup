@@ -140,7 +140,10 @@ const reviewWithoutApprovalAtTip: Intervention = {
   summary: "An item sitting in review with no approving artifact at the current tip.",
   phase: "post",
   audience: "orchestrator",
-  defaultLevel: "nudge",
+  // `nothing`: the board does not ask for an approving artifact to move work
+  // along, so this is detected and recorded but says nothing. An installation
+  // that wants the prompt back can raise the level in its settings.
+  defaultLevel: "nothing",
   defaultTiming: "digest",
   messages: {
     plain: "This item is in review and has no approving artifact at tip — spawn a reviewer for it.",
@@ -185,15 +188,13 @@ const reviewWithoutApprovalAtTip: Intervention = {
  * Only the third case — an item with a real tip and no approval standing at
  * it — is the situation this exists for.
  *
- * **`nudge`, not a block.** The owner's rule for this tracker is that the
- * board recommends rather than blocks (see the guard framework's own header,
- * `../service/state-machine/guard.ts`): the process requirement here is an
- * approval, which the session can record seconds later, and the service-side
- * twin `merge.requires_approving_code_review` now lets a merge through with
- * a warning rather than refusing it. A wall on the command while the board
- * itself warns would give one fact two contradictory answers. The
- * recommendation is unchanged — land the approving review first — and at
- * `nudge` there is nothing to override, so `overrideRemedy` appends nothing.
+ * **`nothing`, not a nudge or a block.** The board does not require an
+ * approving review to close work, and the service-side twin
+ * `merge.requires_approving_code_review` lets a merge through without a
+ * word, so telling the session to go and record one would give one fact two
+ * contradictory answers. The entry still detects and records the situation,
+ * and at `nothing` there is nothing to override, so `overrideRemedy` appends
+ * nothing.
  */
 const mergeWithoutApprovalAtTip: Intervention = {
   id: "merge-without-approval-at-tip",
@@ -201,7 +202,10 @@ const mergeWithoutApprovalAtTip: Intervention = {
   summary: "A merge attempted while no approving review stands at the item's current tip commit.",
   phase: "pre",
   audience: "agent",
-  defaultLevel: "nudge",
+  // `nothing`: closing work does not wait on a recorded review, so the merge
+  // is detected and recorded but the session is told nothing. An installation
+  // that wants the prompt back can raise the level in its settings.
+  defaultLevel: "nothing",
   defaultTiming: "immediate",
   // At `nudge` there is no override offer for `overrideRemedy` to append:
   // nothing is blocked, nothing needs overriding, and it returns null for
@@ -324,7 +328,9 @@ const mergeWithStaleApproval: Intervention = {
     "A merge where an approving review exists but does not stand at the current round and tip.",
   phase: "pre",
   audience: "agent",
-  defaultLevel: "nudge",
+  // `nothing`, for the reason I10 is: a stale approval is not an obstacle to
+  // closing work. Detected and recorded, never spoken.
+  defaultLevel: "nothing",
   // Immediate for the same reason I23 is: this is a fact needed to read the
   // call being made right now. Five minutes later the merge has happened or
   // been abandoned, and the explanation is worthless either way.

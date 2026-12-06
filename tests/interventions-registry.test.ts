@@ -549,7 +549,7 @@ describe("the correctness entries with conditional verdicts", () => {
   // on the near-miss a command matcher could not tell apart — and the
   // level assertions pin which answer each gives.
 
-  it("I10 warns about a merge only when no approval has ever existed", async () => {
+  it("I10 detects a merge only when no approval has ever existed, and says nothing about it", async () => {
     const merging = { command: "git merge feature", itemId: "i1" };
 
     // Never approved at all — the situation the warning is for, and the
@@ -560,9 +560,10 @@ describe("the correctness entries with conditional verdicts", () => {
       context: { ...merging, hasApprovalAtTip: false, hasAnyApproval: false },
     });
     expect(unapproved.map((finding) => finding.id)).toContain("merge-without-approval-at-tip");
-    // The conversion pin: this entry used to answer `block-overridable`;
-    // raising it back fails here.
-    expect(strongestLevel(unapproved)).toBe("nudge");
+    // Level `nothing`: closing work does not wait on a recorded review, so
+    // the finding is recorded and never spoken. Raising the default fails
+    // here.
+    expect(strongestLevel(unapproved)).toBe("nothing");
 
     // Approved at tip — the same command, refused or allowed on state
     // alone, which is the whole thesis.
@@ -595,7 +596,7 @@ describe("the correctness entries with conditional verdicts", () => {
     expect(staleOnly.map((finding) => finding.id)).not.toContain("merge-without-approval-at-tip");
   });
 
-  it("I10b nudges a stale approval, and never fires alongside I10", async () => {
+  it("I10b detects a stale approval without speaking, and never fires alongside I10", async () => {
     const merging = { command: "git merge feature", itemId: "i1" };
 
     // Approved before, not at the tip now. A nudge, never a refusal —
@@ -608,10 +609,9 @@ describe("the correctness entries with conditional verdicts", () => {
       context: { ...merging, hasApprovalAtTip: false, hasAnyApproval: true },
     });
     expect(stale.map((finding) => finding.id)).toContain("merge-with-stale-approval");
-    // Pinned in both directions of the split: this half never escalates,
-    // and with I10 nudging too, the split's content is now wholly in which
-    // message speaks — changing this entry's `defaultLevel` fails here.
-    expect(strongestLevel(stale)).toBe("nudge");
+    // Pinned: this half is level `nothing` too — a stale approval is not an
+    // obstacle to closing work. Changing the entry's `defaultLevel` fails here.
+    expect(strongestLevel(stale)).toBe("nothing");
 
     // **Mutual exclusivity**, which is what makes the split a split rather
     // than a second voice. Neither context may produce both entries.

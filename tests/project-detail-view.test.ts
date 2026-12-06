@@ -422,28 +422,26 @@ describe("repairOfferFor — never promise what the state machine will refuse", 
     expect(offer.deadEndsForFinishedWork).toBe(false);
   });
 
-  it("warns that repair does NOT make an item closeable when the verification window is shut", () => {
+  it("says closing needs a commit and no review or approval when the verification window is shut", () => {
     const offer = repairOfferFor({ childless: true, historicalVerificationAvailable: false });
     expect(offer.applicable).toBe(true);
-    // The limit must exist and must say the actual thing. Inverting the
-    // `if (repair.historicalVerificationAvailable)` branch returns the
-    // milder sentence, which does not contain "does NOT make it closeable"
-    // — so this fails on exactly the mistake that matters.
     expect(offer.limit).not.toBeNull();
-    expect(offer.limit).toContain("does NOT make it closeable");
-    expect(offer.limit).toContain("not enabled on this deployment");
-    // The flag a UI keys its warning tone off.
-    expect(offer.deadEndsForFinishedWork).toBe(true);
+    expect(offer.limit).toContain("recorded commit");
+    expect(offer.limit).toContain("no review or approval is required");
+    // Not a dead end: nothing a person has to supply is missing.
+    expect(offer.deadEndsForFinishedWork).toBe(false);
+    // And it does not offer a route the deployment has switched off.
+    expect(offer.limit).not.toContain("historical_verification");
   });
 
   it("still states the remaining evidence requirement when the window IS open", () => {
     const offer = repairOfferFor({ childless: true, historicalVerificationAvailable: true });
     expect(offer.applicable).toBe(true);
-    // Not a dead end — but not "you're done" either. Returning `limit: null`
-    // here (a plausible simplification) would let the page imply that a
-    // repaired item can simply be closed, when it still needs a commit and
-    // either a review or a verification.
+    // Not "you're done" either: returning `limit: null` here would let the
+    // page imply that a repaired item can simply be closed, when it still
+    // needs a commit.
     expect(offer.limit).not.toBeNull();
+    expect(offer.limit).toContain("recorded commit");
     expect(offer.limit).toContain("historical_verification");
     expect(offer.deadEndsForFinishedWork).toBe(false);
   });

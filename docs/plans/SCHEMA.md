@@ -216,7 +216,7 @@ discovered at 3am.
 | Value | Meaning |
 |---|---|
 | `pre-approved` | Merge when done, don't ask. |
-| `needs-approval` | Always block on a human. Satisfied only by a person-recorded `merge_approval` artifact at the item's tip commit (§6e) — never by an agent, and never by §6b or §6c. |
+| `needs-approval` | A person's decision is wanted. Completing as `merged` does not wait on one: a person-recorded `merge_approval` artifact at the item's tip commit (§6e) is kept when someone chooses to record it, and never by an agent. |
 | `agent-judgement` | Agent decides at the gate — could this break something? Yes → block on you; no → merge. **Requires a recorded one-line rationale.** |
 
 ### 1.4 Removing an item — `delete_item`
@@ -734,11 +734,11 @@ lose the previous one when work is re-proposed, and carry neither author nor tim
 
 ### 6b. `historical_verification` — closing work that finished before this installation existed
 
-Entering `merged` requires an approving `code_review` at the item's current review round and tip
-commit. That is right for a change being proposed, and it is the only thing standing between
-unreviewed code and a board that says the code was reviewed. It has **no truthful answer for work
-that already shipped** under a process this installation did not run: there is no reviewer who could
-have written that artifact, because there was nothing to review it in.
+Entering `merged` does not require a `code_review`; a review that is recorded and stands at the
+current round and tip is still read for severity findings that contradict its verdict. For work that
+already shipped under a process this installation did not run there is **no truthful review to
+record**: there is no reviewer who could have written that artifact, because there was nothing to
+review it in.
 
 **The failure mode is a forged approval, and it should not depend on good manners.** An agent facing
 that refusal can record a `code_review` with an approving verdict and close the item in one call, and
@@ -766,8 +766,8 @@ argument alone:
    a set of facts and can be. The artifact is refused at the write unless it names the commit it was
    checked against and records what was inspected, so a later reader can confirm or refute it. A claim
    someone can be publicly wrong about is a different kind of thing from an unfalsifiable approval.
-4. **It never satisfies authorisation.** `merge_authority` of `needs_approval` is enforced by a
-   separate clause reading a person-recorded `merge_approval` (§6e), untouched by this.
+4. **It is never a person's decision.** A `merge_approval` (§6e) is a person's recorded decision
+   and nothing here stands in for one.
    The window widens what counts as review **evidence**, never what counts as **authorisation**.
    Defended twice: a verdict is refused on this kind at the write, so the clause's approving-verdict
    filter excludes it even before the kind scope applies.
@@ -839,8 +839,8 @@ code-review clause. Four properties bound it:
 3. **It is scoped to the commit it excuses**, and its lineage (§6d) — never to the item. An override
    is a statement about one specific state of the code; a standing one would be permission to skip
    review forever, which is a different and far worse thing than what was asked for.
-4. **It never satisfies `merge_authority = needs_approval`.** That clause reads a person-recorded
-   `merge_approval` (§6e) and is untouched. This widens what counts as *review evidence*,
+4. **It is never a person's decision.** A person-recorded `merge_approval` (§6e) is a different
+   act and nothing here stands in for one. This widens what counts as *review evidence*,
    never what counts as *authorisation* — the same boundary §6b respects.
 
 **No environment window, unlike §6b, and the difference is deliberate.** That window gates a one-off
@@ -912,7 +912,7 @@ without saying what should change.
 — set when the commit carries already-reviewed work under a new identity rather than new work. A
 squash merge, a rebase, an amend.
 
-**The defect.** Entering `merged` requires an approving `code_review` at the item's tip commit, and
+**The defect.** An approving `code_review` is read against the item's tip commit, and
 the tip is the newest `commit` artifact's sha. Under a squash merge those two facts cannot both be
 satisfied, in either order:
 
@@ -955,9 +955,11 @@ as before.
 
 ### 6e. `merge_approval` — the hold that actually holds
 
-`merge_authority = needs_approval` means "a human decides whether this lands" (§1.3). It is
-satisfied by exactly one thing: a `merge_approval` artifact, recorded by a **person**, naming the
-item's tip commit or a sha that tip supersedes (§6d).
+`merge_authority = needs_approval` means "a human's decision is wanted" (§1.3). Completing as
+`merged` does not wait on it: nothing requires a `merge_approval`, and a missing one produces no
+nudge and no card in the needs-you list. The kind remains for a person who chooses to record the
+decision — a `merge_approval` artifact, recorded by a **person**, naming the commit it approves —
+and the rest of this section describes how that record is kept honest.
 
 **The defect this closes.** There was no artifact kind recording a person's *decision*, so the gate
 read the nearest available fact instead — an approving `code_review` whose `created_by_type` is
@@ -1389,7 +1391,7 @@ Every `(from, to)` pair is legal. What's enforced is **what must be supplied**.
 | `in-review` | ≥1 `artifacts` row of kind `review-requested`. |
 | `executing` **from** `plan-review` | A `plan-review` artifact with `verdict = approved`, and that approval must be at the current tip commit (or a sha it supersedes, §6d). The currency clause has one alternative satisfier: `review_evidence_override` (§6c-bis, reason mandatory). The existence clause has none — an override says a recorded review still stands, which is not a claim anyone can make about a review that was never recorded. |
 | any `completed` state | A valid `summaries` row. |
-| `merged` | Plus `commit_sha`, plus an approving `code-review` artifact at the current `max(artifacts.review_round)`; plus an approving `visual-review` artifact iff `needs_visual_review`; plus an auth check per `merge_authority`. "At the tip commit" includes any sha the tip declares it supersedes (§6d). The code-review clause has three alternative satisfiers: `historical_verification` (§6b, env-gated), `merge_override` (§6c, reason mandatory) and `review_evidence_override` (§6c-bis, reason mandatory) — **none of them satisfies the `needs_approval` auth check**, which requires a person-recorded `merge_approval` (§6e). An approving `lgtm_with_nits` additionally blocks when it records any finding graded `medium` or above (§6a). |
+| `merged` | Plus `commit_sha`; plus an approving `visual-review` artifact iff `needs_visual_review`; plus the `merge_authority` checks that name a fact (`pr`: the pull request merged) or a rationale (`agent-judgement`). **No approving `code-review` and no `merge_approval` is required**, whatever the `merge_authority`. A recorded approving `code-review` at the current review round and tip is still read: an approving `lgtm_with_nits` blocks when it records any finding graded `medium` or above (§6a). "At the tip commit" includes any sha the tip declares it supersedes (§6d). |
 | `backlog` from in-progress | No live `assignments` row. |
 
 `POST …/transition?dry_run=true` validates and returns the would-be rejection without mutating.
@@ -1703,7 +1705,7 @@ to provide:
 
 | Setting | What one write does |
 |---|---|
-| `items.default_merge_authority` → `pre-approved` | Every subsequently created item skips the human approval gate |
+| `items.default_merge_authority` → `pre-approved` | Every subsequently created item is recorded as pre-approved to merge |
 | `budget.enabled` → `false` | The bands stop applying |
 | `notify.doc` → `null` | Every notification path goes silent, including the escalation that puts a blocked item on somebody's list |
 | `liveness.dead_after_seconds`, `dispatch.resume_attempts_before_blocked` → large | Dead work is never reclaimed and never escalates |

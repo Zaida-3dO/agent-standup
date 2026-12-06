@@ -1,9 +1,8 @@
 // `get_needs_you` — "what needs this person", answered in one call.
 //
-// **The gap this closes.** The `/needs-you` inbox admits exactly four
-// things: an item blocked on a person where that person is you · an item at
-// `in_review` whose merge needs a person's approval · an `in_review` item
-// still waiting for someone to *look* at it · anything at `plan_review`.
+// **The gap this closes.** The `/needs-you` inbox admits exactly three
+// things: an item blocked on a person where that person is you · an `in_review`
+// item still waiting for someone to *look* at it · anything at `plan_review`.
 // None of that was expressible as a `list_items` filter — there is no
 // `blockedOnType`/`blockedOnPersonId` filter and no `mergeAuthority` or
 // `needsVisualReview` one — so the screen issued **three** `full: true`
@@ -66,7 +65,8 @@ import {
 import { rootProjectsFor, type RootProject } from "../items/root-project";
 
 /**
- * Why an item needs a person. Four reasons, never merged into one label —
+ * Why an item needs a person. Four reasons, three of which the inbox query
+ * produces (see `admissionSql`), never merged into one label —
  * they call for different actions, they are answered by different artifacts,
  * and the screen decides its affordances from them. A generic "respond" box
  * over all four would be the thing this list exists to stop.
@@ -177,48 +177,28 @@ export interface GetNeedsYouOutput {
 /**
  * The admission rule, as SQL.
  *
- * Three arms of a union, matching the three reasons exactly:
+ * Three arms of a union:
  *
  *   - **`blocked_on_you`** — `state = 'blocked'` narrowed to
  *     `blockedOnType = 'person'` and this person. `blockedOnType` is
  *     `person` / `external_process` / `time`, and only the first is a
  *     person's problem: an item waiting on a CI run or a timer is waiting,
  *     but not on *you*.
- *   - **`needs_approval`** — `state = 'in_review'` narrowed to
- *     `mergeAuthority = 'needs_approval'`, which is exactly the evidence
- *     `merge.requires_authorisation` checks for. `agent_judgement` and
- *     `pre_approved` are excluded because an agent may legitimately clear
- *     those alone, so they are not yet waiting on a person.
  *   - **`needs_visual_review`** — `state = 'in_review'` narrowed to
  *     `needsVisualReview` set, which is exactly what
  *     `merge.requires_visual_review` checks for. Waiting on a person to
- *     *look at something* is a different act from deciding a merge, and it
- *     is answered by a different artifact (`visual_review`, which any
- *     reviewer may record) than `needs_approval`'s (`merge_approval`, which
- *     only a person may). Collapsing the two would offer one control for
- *     two different questions.
+ *     *look at something* is answered by a `visual_review` artifact.
  *   - **`plan_review`** — admitted outright. Every item at that state is
  *     waiting on a person's approval, so no further narrowing applies.
  *
- * ── Why `needs_visual_review` excludes what `needs_approval` admits ──────
+ * **There is no merge-approval arm.** An `in_review` item is never listed
+ * just because its `mergeAuthority` is `needs_approval`: completing as merged
+ * waits on no recorded decision, so a card asking for one would ask for
+ * paperwork. `needs_approval` stays a member of `NEEDS_YOU_REASONS` so a
+ * client that still sends it to the respond path is understood, but this
+ * query never produces it.
  *
- * The other three arms are mutually exclusive **by state**, but these two
- * are not: an `in_review` item may be both `mergeAuthority =
- * 'needs_approval'` *and* `needsVisualReview`, and a plain fourth arm would
- * return it twice — breaking the `UNION ALL`, double-counting it in `total`,
- * and rendering two rows for one item with two different affordances.
- *
- * So the visual arm explicitly excludes `mergeAuthority = 'needs_approval'`,
- * making the two disjoint again and keeping `UNION ALL` correct. The item is
- * admitted under `needs_approval`, which is the right precedence: the merge
- * decision is the *blocking* one and the guard that reads it refuses the
- * merge regardless of the visual state, so surfacing the approval is
- * surfacing the thing actually holding the item. Nothing is lost — the
- * visual requirement is still enforced by `merge.requires_visual_review` at
- * merge time, and the item reappears under `needs_visual_review` if the
- * approval is given while the look is still outstanding.
- *
- * With that exclusion the four arms are again pairwise disjoint, so no item
+ * The arms are pairwise disjoint by state and by the visual flag, so no item
  * can appear twice and no `DISTINCT` is needed — a `UNION ALL` is correct
  * and cheaper than a `UNION`, and using the deduplicating form would hide it
  * if that ever stopped being true.
@@ -233,14 +213,9 @@ function admissionSql(columns: string): string {
       WHERE ${NOT_ARCHIVED_CONDITION} AND "state" = 'blocked'::"ItemState"
         AND "blockedOnType" = 'person'::"BlockedOnType" AND "blockedOnPersonId" = $1
     UNION ALL
-    SELECT ${columns}, 'needs_approval' AS "reason" FROM "Item"
-      WHERE ${NOT_ARCHIVED_CONDITION} AND "state" = 'in_review'::"ItemState"
-        AND "mergeAuthority" = 'needs_approval'::"MergeAuthority"
-    UNION ALL
     SELECT ${columns}, 'needs_visual_review' AS "reason" FROM "Item"
       WHERE ${NOT_ARCHIVED_CONDITION} AND "state" = 'in_review'::"ItemState"
         AND "needsVisualReview" = true
-        AND "mergeAuthority" <> 'needs_approval'::"MergeAuthority"
     UNION ALL
     SELECT ${columns}, 'plan_review' AS "reason" FROM "Item"
       WHERE ${NOT_ARCHIVED_CONDITION} AND "state" = 'plan_review'::"ItemState"
@@ -296,7 +271,7 @@ export const getNeedsYou = defineOperation({
   name: "get_needs_you",
   kind: "read",
   summary:
-    "What needs a given person: items blocked on them, merges awaiting their approval, work awaiting a visual look, and plans awaiting review — in one call. Returns id, title, state, headline, why it needs them, how long it has waited and the commit a decision would apply to; pass full for whole records.",
+    "What needs a given person: items blocked on them, work awaiting a visual look, and plans awaiting review — in one call. Returns id, title, state, headline, why it needs them, how long it has waited and the commit a decision would apply to; pass full for whole records.",
   // Stryker restore all
   input: inputSchema,
   async handler(ctx: ServiceContext, input: GetNeedsYouInput): Promise<GetNeedsYouOutput> {

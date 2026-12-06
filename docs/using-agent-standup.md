@@ -156,7 +156,8 @@ An honest retrospective row is not a fabrication. A replayed lifecycle is.
 - A `commit` artifact needs **`commitSha`**. The merge gate reads `commitSha` and **not** `ref`, so a
   sha in the wrong field is evidence that does not count.
 - Every artifact records who produced it: pass `createdByType` + `createdById`, or hold a live
-  assignment it can be read from. That is what decides whether a _human_ authorised a merge.
+  assignment it can be read from. That is what tells a person's artifact from an agent's (a
+  `merge_approval` is only accepted from a person).
 
 **Under `lgtm_with_nits`, a medium/high/critical finding blocks the merge exactly as
 `changes_required` would.** `followUpItemId` is what lets a nit survive the merge — the follow-up
@@ -164,10 +165,9 @@ guards read it.
 
 ### One PR closing several rows
 
-**Record the same `commit` and the same approving `code_review` on every row the PR closes.** There
-is no uniqueness constraint on `commitSha` and no duplicate check, so this simply works, and each row
-then satisfies the merge gate on its own evidence. You do **not** need a `merge_override` for the
-siblings, and you should not write one.
+**Record the same `commit` on every row the PR closes, and the same `code_review` on each if one was
+performed.** There is no uniqueness constraint on `commitSha` and no duplicate check, so this simply
+works. You do **not** need a `merge_override` for the siblings, and you should not write one.
 
 Record them only on rows the PR genuinely closes. A review that examined the whole diff covers every
 row in it; a row the PR does not touch gets nothing.
@@ -184,6 +184,12 @@ four calls. Send the whole shape first time:
 - **`user_facing`**
 - **`how_verified`** — required when `user_facing` is false
 - **`branch`**
+
+**Completing as `merged` waits on no recorded approval.** An item with no approving `code_review` and
+no `merge_approval` completes without a nudge or a block, whatever its `merge_authority`: record a
+review or a person's approval when one happens, but nothing here asks you to. The checks that remain
+are about facts — a `commit` for what shipped, a merged pull request when `merge_authority` is `pr`,
+a rationale when it is `agent_judgement`, a visual review when the item needs one.
 
 ---
 

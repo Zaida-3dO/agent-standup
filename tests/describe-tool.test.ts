@@ -295,11 +295,7 @@ describe("describe_tool returns one tool's full contract", () => {
     // that rule's `fields` array leaves `rule` undefined and fails above;
     // rewording the text to stop naming the gates fails here.
     expect(rule!.rule).toMatch(/only `?commitSha`?/i);
-    for (const gate of [
-      "artifact.evidence_at_tip",
-      "merge.requires_approving_code_review",
-      "merge.requires_authorisation",
-    ]) {
+    for (const gate of ["artifact.evidence_at_tip", "merge.requires_approving_code_review"]) {
       expect(rule!.rule, gate).toContain(gate);
     }
 

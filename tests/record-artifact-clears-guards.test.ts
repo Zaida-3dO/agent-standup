@@ -243,20 +243,14 @@ describeIfDb("record_artifact clears the guards that had no writer (#98)", () =>
     expect(result.outcome.nudges).toBeUndefined();
   });
 
-  it("clears the merge cluster — commit plus an approving code review at round and tip", async () => {
+  it("clears the merge cluster — a commit is the only evidence asked for; a review and a merge_approval are never required", async () => {
     const id = await freshItem("in_review");
     const mergeProbe = () => probe(id, "merged", { summary: validSummary() });
 
-    // With nothing on the record, every merge guard whose evidence is
-    // missing warns on the SAME probe — each names its own cause, none of
-    // them swallows the others.
-    expect(warnedGuards(await mergeProbe()).sort()).toEqual(
-      [
-        "merge.requires_approving_code_review",
-        "merge.requires_authorisation",
-        "merge.requires_commit",
-      ].sort(),
-    );
+    // With nothing on the record the one merge guard that warns is the one
+    // about the commit. This item's merge_authority is needs_approval, and
+    // neither a code review nor a person's decision is asked for.
+    expect(warnedGuards(await mergeProbe())).toEqual(["merge.requires_commit"]);
 
     await runtime.call("record_artifact", {
       itemId: id,
@@ -265,16 +259,10 @@ describeIfDb("record_artifact clears the guards that had no writer (#98)", () =>
       createdByType: "agent",
       createdById: "agent-a",
     });
+    expect(warnedGuards(await mergeProbe())).toEqual([]);
 
-    expect(warnedGuards(await mergeProbe()).sort()).toEqual(
-      ["merge.requires_approving_code_review", "merge.requires_authorisation"].sort(),
-    );
-
-    // An AGENT's approval satisfies the code-review clause but not the
-    // authorisation clause, because this item's merge_authority is
-    // needs_approval. Two distinct guards: the review warning goes quiet
-    // while the authorisation one keeps sounding — the case that would slip
-    // through if `createdByType` were defaulted.
+    // Recording a review and a decision when someone chooses to changes
+    // nothing about what the probe says.
     await runtime.call("record_artifact", {
       itemId: id,
       artifactKind: "code_review",
@@ -283,22 +271,7 @@ describeIfDb("record_artifact clears the guards that had no writer (#98)", () =>
       createdByType: "agent",
       createdById: "agent-a",
     });
-    expect(warnedGuards(await mergeProbe())).toEqual(["merge.requires_authorisation"]);
-
-    // Recording the review a second time as a person does NOT clear it: a
-    // review states the code is sound, not that a human decided it may land,
-    // and `createdByType` records who wrote the artifact either way.
-    await runtime.call("record_artifact", {
-      itemId: id,
-      artifactKind: "code_review",
-      verdict: "lgtm",
-      commitSha: "5ba00001",
-      createdByType: "person",
-      createdById: "user-a",
-    });
-    expect(warnedGuards(await mergeProbe())).toEqual(["merge.requires_authorisation"]);
-
-    // The person's recorded DECISION is what clears it (SCHEMA.md §6e).
+    expect(warnedGuards(await mergeProbe())).toEqual([]);
     await runtime.call("record_artifact", {
       itemId: id,
       artifactKind: "merge_approval",
@@ -306,6 +279,7 @@ describeIfDb("record_artifact clears the guards that had no writer (#98)", () =>
       createdByType: "person",
       createdById: "user-a",
     });
+    expect(warnedGuards(await mergeProbe())).toEqual([]);
 
     const result = (await runtime.call("complete_item", {
       id,
@@ -313,10 +287,10 @@ describeIfDb("record_artifact clears the guards that had no writer (#98)", () =>
       summary: validSummary(),
     })) as { item: { state: string }; nudges?: unknown[] };
     expect(result.item.state).toBe("merged");
-    expect(result.nudges).toBeUndefined(); // fully evidenced: the completion is silent
+    expect(result.nudges).toBeUndefined(); // the completion is silent
   });
 
-  it("warns for a merge whose approval is for a superseded commit", async () => {
+  it("completes as merged with no review and no merge_approval, whatever the commit history — and says nothing", async () => {
     const id = await freshItem("in_review");
 
     await runtime.call("record_artifact", {
@@ -343,22 +317,17 @@ describeIfDb("record_artifact clears the guards that had no writer (#98)", () =>
       createdById: "agent-a",
     });
 
-    // The review warning rides alongside the authorisation one — this item
-    // is still needs_approval with no recorded decision — neither cause
-    // silences the other.
-    expect(warnedGuards(await probe(id, "merged", { summary: validSummary() })).sort()).toEqual(
-      ["merge.requires_approving_code_review", "merge.requires_authorisation"].sort(),
-    );
+    // The review does not cover the tip, the item is needs_approval and no
+    // decision is recorded: the board names neither.
+    expect(warnedGuards(await probe(id, "merged", { summary: validSummary() }))).toEqual([]);
 
     const result = (await runtime.call("complete_item", {
       id,
       to: "merged",
       summary: validSummary(),
     })) as { item: { state: string }; nudges?: { guard: string }[] };
-    expect(result.item.state).toBe("merged"); // the merge lands; the warnings ride along
-    expect((result.nudges ?? []).map((n) => n.guard).sort()).toEqual(
-      ["merge.requires_approving_code_review", "merge.requires_authorisation"].sort(),
-    );
+    expect(result.item.state).toBe("merged");
+    expect(result.nudges).toBeUndefined();
   });
 
   it("walks a fresh item from plan_review to merged using only service calls", async () => {

@@ -1,47 +1,33 @@
 // Guards — merge. See docs/plans/MILESTONES.md #18, SCHEMA.md §16:
 //
-//   | `merged` | Plus `commit_sha`, plus an approving `code-review` artifact
-//   |          | at the current `max(artifacts.review_round)`; plus an
-//   |          | approving `visual-review` artifact iff `needs_visual_review`;
-//   |          | plus an auth check per `merge_authority`. |
+//   | `merged` | Plus `commit_sha`; plus an approving `visual-review`
+//   |          | artifact iff `needs_visual_review`; plus the
+//   |          | `merge_authority` checks that name an objective fact
+//   |          | (`pr`) or a stated rationale (`agent_judgement`). |
 //
-// Four required-field checks, one per clause, registered separately so a
-// refusal or a warning always names the specific clause it is about rather
-// than one guard's ambiguous "no" — the same shape rows #16/#17/#19 already
-// use for `blocked`/`paused` and the artifact checks. All four `appliesTo`
-// entering `merged`, matching SCHEMA.md §16's table, which reads by
-// "Entering", not by a specific `(from, to)` pair. Missing merge evidence
-// is process, so the clauses nudge (see `state-machine/guard.ts`'s header
-// for the nudge/refusal split); only a stored value this file cannot read
-// is refused.
+// **Merging never waits on a recorded approval or code review.** The board
+// records reviews and merge approvals when someone chooses to record them; it
+// does not ask for one to close work. `merge.requires_approving_code_review`
+// and `merge.requires_authorisation` keep their ids (recorded rows quote
+// them) and never nudge for a missing review or a missing person's
+// decision, whatever the item's `merge_authority`.
 //
-// Reuses row #17's `artifact-tip.ts` primitives directly for the commit-sha
-// and tip-staleness questions (its own header: "#18's merge guard needs
-// exactly this same comparison") rather than reimplementing them, and adds
-// `merge-review-round.ts` alongside for the question `artifact-tip.ts` does
-// not answer on its own — round-scoped, not commit-scoped.
+// Five checks, one per clause, registered separately so a warning always
+// names the specific clause it is about rather than one guard's ambiguous
+// "no". All five `appliesTo` entering `merged`, matching SCHEMA.md §16's
+// table, which reads by "Entering", not by a specific `(from, to)` pair.
+// Missing merge evidence is process, so the clauses nudge (see
+// `state-machine/guard.ts`'s header for the nudge/refusal split); only a
+// stored value this file cannot read is refused.
 //
-// **Round-currency and commit-currency are checked together, not
-// separately** — the composition gap review round 1 found. Round-scoping
-// alone lets a *newer, unreviewed* commit land at the same round as an
-// already-approved review, so `merge.requires_approving_code_review`
-// requires its approving artifact to match the current review round **and**
-// the current tip commit (`approvingArtifactAtCurrentRoundAndTip`) — see
-// that function's own doc for the exact scenario this closes.
+// Reuses row #17's `artifact-tip.ts` primitives for the commit-sha question
+// and `merge-review-round.ts` for the round-and-tip resolution of a review
+// that IS recorded.
 //
 // **The severity clause reads the artifact the gate came to rest on**, not a
 // separately-queried "latest review" — `./merge-findings.ts`. Resolving the
 // approving row once and asking it several questions is what stops two
-// clauses reasoning about two different artifacts, which is the shape both
-// regressions above took.
-//
-// **Authorisation is a different question from review, and reads a different
-// row.** `merge.requires_authorisation`'s `needs_approval` branch reads a
-// person-recorded `merge_approval` (`./merge-approval.ts`, SCHEMA.md §6e),
-// never the `code_review`. Reading a review's `created_by_type` would
-// conflate who WROTE a review with who AUTHORISED a merge, leaving the clause
-// satisfiable only by an act this guard's own message calls dishonest — which
-// is a hold that does not hold.
+// clauses reasoning about two different artifacts.
 import {
   guardNudged,
   guardOk,
@@ -52,23 +38,13 @@ import {
 // Key name from the accepted-key table, not a literal — see
 // `../state-machine/transition-fields.ts`.
 import { TRANSITION_FIELD } from "../state-machine/transition-fields";
-import {
-  approvalsExistButNameNoCommit,
-  currentTipCommitSha,
-  hasApproval,
-  latestApprovalAtTip,
-  tipCommitLineage,
-} from "./artifact-tip";
-import {
-  HISTORICAL_VERIFICATION_KIND,
-  historicalVerificationSatisfies,
-} from "./historical-verification";
-import { MERGE_APPROVAL_KIND, personHasApprovedMerge } from "./merge-approval";
+import { currentTipCommitSha, hasApproval, latestApprovalAtTip } from "./artifact-tip";
+import { historicalVerificationSatisfies } from "./historical-verification";
 // The reason floor is quoted by `./override-syntax.ts`, which builds the
 // sentence that states it, so `MIN_REASON_LENGTH` is read there rather than
 // here. One module reads the constant, so the number in the refusal cannot
 // drift from the number enforced.
-import { MERGE_OVERRIDE_KIND, mergeOverrideSatisfies } from "./merge-override";
+import { mergeOverrideSatisfies } from "./merge-override";
 import { reviewEvidenceOverrideSatisfies } from "./review-evidence-override";
 import {
   BLOCKING_SEVERITY_FLOOR,
@@ -80,7 +56,7 @@ import {
   approvingArtifactAtCurrentRoundAndTip,
   resolveApprovingArtifactAtCurrentRoundAndTip,
 } from "./merge-review-round";
-import { APPROVING_VERDICTS, requiresLinkedFollowUp } from "../../verdicts";
+import { requiresLinkedFollowUp } from "../../verdicts";
 import { pullRequestHasMerged } from "./merge-pull-request";
 
 const MERGE_AUTHORITIES = new Set(["pre_approved", "needs_approval", "agent_judgement", "pr"]);
@@ -142,58 +118,25 @@ export const mergeRequiresCommitGuard: Guard = {
 };
 
 /**
- * Requires an approving `code_review` artifact **at the item's current
- * review round, and naming the item's current tip commit** — SCHEMA.md
- * §16's "an approving `code-review` artifact at the current
- * `max(artifacts.review_round)`", read together with the tip-commit
- * requirement `merge.requires_commit` already enforces, because the two are
- * not independent: review round 1 found that checking round-currency alone
- * lets a *newer, unreviewed* commit land at the same round as an
- * already-approved review — the approval is still "at the current round" by
- * that reading even though it names a commit the tip has since moved past.
- * §16's own point in naming `max(review_round)` is "was this reviewed
- * recently, not stale" — and a review that is current-round but not
- * current-*commit* has not actually reviewed what would ship. Pairing both
- * checks (`hasApprovingArtifactAtCurrentRoundAndTip`) is what makes "current
- * round" mean what it is meant to: the round that reviewed *this* commit.
+ * What this guard still says about a `code_review` on a merging item.
  *
- * Two distinct failure causes, kept as two distinct nudges rather than
- * folded into one guard's ambiguous "no" — the same split row #17 makes
- * between `plan-approval.ts` (existence) and `evidence-at-tip.ts`
- * (currency): `hasApproval` is missing entirely → this guard warns with
- * its own id; approved but not at the current round-and-tip → this guard
- * warns too, naming the same id either way, because unlike the
- * plan-review case there is no separate guard registered on this exact
- * clause to hand the second cause to — SCHEMA.md §16 states this as a
- * single required clause, not two. Every branch here is a nudge: the
- * approval evidence a merged item should carry is process, and a merged
- * row missing it can still be put right after the fact.
+ * **It requires no review.** Completing an item as merged never waits on a
+ * recorded approving review: an item with no review, a review that has gone
+ * stale against a newer round or commit, or one recorded as changes-required
+ * all merge without a word from this clause. Reviews still happen and are
+ * still recorded — the board simply does not stand between finished work and
+ * its closing entry for want of one.
  *
- * ── Why the refusal says "last recorded commit", not "tip commit" ───────
+ * What is kept is a consistency check on evidence that IS on the record. When
+ * an approving review stands at the current round and tip
+ * (`resolveApprovingArtifactAtCurrentRoundAndTip`), the severity clause below
+ * grades its own findings against its own verdict, and a dead follow-up
+ * bargain left behind by a historical verification is still named. Both are
+ * statements about what a recorded review says, not demands for another one.
  *
- * `currentTipCommitSha` derives the tip from the item's own `commit`
- * artifacts, never from the repository — DECISIONS.md §13a, and the right
- * design: the ledger should not silently trust a working tree it cannot
- * see. But the two diverge exactly when a commit lands without an artifact,
- * and the refusal used to call the artifact value "tip commit" anyway.
- *
- * The cost of that wording is measured. A caller was refused against a sha
- * that `git merge-base --is-ancestor` proved to be an ANCESTOR of the
- * commit their review named — the guard called a review of the *newer*
- * commit stale against an *older* one, and said "the item has moved since
- * it was approved" when the item had moved forward and the review had moved
- * with it. Sent to `git log` by the word "tip", they found the guard was
- * wrong, and then had reason to doubt a guard that was right about other
- * things. The remedy was one `commit` artifact at the reviewed sha — the
- * one option the message did not list, while offering two that would each
- * have put something false in the ledger (`supersedesSha` asserts a rewrite
- * that did not happen; a `merge_override` files a demonstrable fact as a
- * judgement call).
- *
- * So the message now names the value for what it is, and names that remedy
- * first. Deliberately a **message** change: the check is unchanged, because
- * requiring the commit to be recorded is the property that makes the tip
- * derivable at all.
+ * The id keeps its original spelling on purpose. It is quoted by recorded
+ * overrides and by `./override-syntax.ts`, and renaming it would orphan every
+ * stored row that names it.
  */
 export const mergeRequiresApprovingCodeReviewGuard: Guard = {
   // A string literal, deliberately, even though `./override-syntax.ts` holds
@@ -207,260 +150,87 @@ export const mergeRequiresApprovingCodeReviewGuard: Guard = {
   // `review-evidence-override.test.ts`, which compares them directly.
   id: "merge.requires_approving_code_review",
   description:
-    "Entering merged requires an approving code_review artifact at the item's current review round and tip commit.",
+    "Entering merged never requires a code_review; a recorded approving review standing at the current round and tip is still checked for severity findings that contradict its verdict.",
   appliesTo: (_from, to) => to === "merged",
   async check(input: GuardInput) {
-    // ── The historical-verification alternative ───────────────────────────
+    // ── Recorded alternatives to a review ─────────────────────────────────
     //
-    // Checked FIRST and inside this clause, not as a sixth guard, for a
-    // structural reason: guards are AND-composed and the first rejection
-    // wins (`state-machine/guard.ts`), so a new guard could only ever ADD a
-    // requirement — it could never satisfy the one this clause enforces.
-    // An alternative satisfier has to live where the requirement lives.
-    //
-    // It answers a different question from the one below it. This clause
-    // normally asks "did a reviewer approve the change before it shipped",
-    // which for work that shipped before this installation existed has no
-    // truthful answer. `historicalVerificationSatisfies` asks the question
-    // that does: "has someone inspected the merged code and recorded what
-    // they found". Both are evidence; they are not the same evidence, and
-    // the point of keeping them separate kinds is that no reader can later
-    // mistake one for the other. See `./historical-verification.ts`.
+    // A `historical_verification`, a `merge_override` or a
+    // `review_evidence_override` on the item each stand in for a review, so
+    // when one is satisfied there is no review whose findings could be graded
+    // and this clause has nothing to say. They are not a requirement being
+    // met — none is needed — only recorded evidence this clause still
+    // honours. See `./historical-verification.ts`, `./merge-override.ts` and
+    // `./review-evidence-override.ts`.
     const historical = await historicalVerificationSatisfies(input.db, input.item.id);
     if (historical.satisfied) {
       return guardOk;
     }
-    // A verification exists and would otherwise have satisfied this clause,
-    // but the item carries an `lgtm_with_followups` whose bargain is not
-    // honoured. Refused HERE rather than left to
+    // A verification exists, but the item carries an `lgtm_with_followups`
+    // whose bargain is not honoured. Named here rather than left to
     // `merge.requires_linked_followup`, because that guard resolves its
     // approval by round and tip and so cannot see a bargain that has fallen
     // out of qualification — which is precisely the case an inspection at a
-    // higher round creates. Named explicitly so the caller is not told to go
-    // and get a code review when the actual obstacle is a dead follow-up.
+    // higher round creates.
     if (historical.blockedByFollowUp) {
       return guardNudged(
         "This item has a code review that merged on the promise its findings would be done " +
           `separately, but ${historical.blockedByFollowUp}. A historical_verification records ` +
           "that shipped code was inspected; it does not discharge a promise a review already " +
-          "made. The merge was applied — link a follow-up item that is still open now, or " +
-          "re-review at a verdict matching what was actually found.",
+          "made. The merge was applied — link a follow-up item that is still open now.",
       );
     }
 
     // ── The stated-reason override ────────────────────────────────────────
     //
-    // Checked here, in the same clause and for the same structural reason as
-    // the historical-verification alternative above: guards are AND-composed
-    // and the first rejection wins, so an alternative satisfier has to live
-    // where the requirement lives.
-    //
-    // Unlike that one this has no environment window, and the difference is
-    // deliberate — see `./merge-override.ts`. It is always available, and
-    // what makes that safe is that every use is a durable, attributed,
+    // Unlike the historical verification above this has no environment
+    // window — see `./merge-override.ts`. Every use is a durable, attributed,
     // reasoned row rather than a request field that evaporates.
     const override = await mergeOverrideSatisfies(input.db, input.item.id);
     if (override.satisfied) {
       return guardOk;
     }
 
-    // The same statement, made in the other kind. A caller who recorded a
-    // `review_evidence_override` — because that is the kind the plan-tip
-    // guard's refusal names, and a caller reasonably reaches for the kind it
-    // was just told about — is making a claim this clause accepts too: the
-    // review evidence already recorded still stands. Refusing it here purely
-    // because it was spelled with the other kind would be the "do the right
-    // thing and still be refused" split, and would teach callers to record
-    // both kinds every time, which would destroy the counting distinction
-    // that is the entire reason the kinds are separate.
-    //
-    // The kinds stay separate in what they RECORD (a merge bypass versus a
-    // currency judgement) while being interchangeable in what they SATISFY.
-    // That is deliberate: the count is for reading afterwards, and it stays
-    // honest precisely because a caller has no incentive to record the wrong
-    // one to get past a gate.
+    // The same statement, made in the other kind: the kinds stay separate in
+    // what they RECORD (a merge bypass versus a currency judgement) while
+    // being interchangeable in what they SATISFY, so the count read
+    // afterwards stays honest.
     const evidenceOverride = await reviewEvidenceOverrideSatisfies(input.db, input.item.id);
     if (evidenceOverride.satisfied) {
       return guardOk;
     }
 
-    const approvedAtAll = await hasApproval(input.db, input.item.id, "code_review");
-    if (!approvedAtAll) {
-      // When the window is open, a caller warned for want of a review is
-      // exactly the caller who needs to know the other path exists — and,
-      // more importantly, what it costs. Saying nothing here is what makes
-      // forging a `code_review` the discoverable option.
-      return guardNudged(
-        "No approved code_review artifact for this item — the merge was applied with no " +
-          "approving review on the record." +
-          (historical.offerAlternative
-            ? " If this item's work shipped before this installation existed and there is no " +
-              "reviewer who could honestly have approved it, record a historical_verification " +
-              "artifact: it must name the commit it was checked against and say what was " +
-              "inspected, and it is recorded permanently as an inspection rather than as a " +
-              "review."
-            : "") +
-          " Get the change reviewed now — if the review finds problems, reopen the item " +
-          "before the merged record stands as final.",
-      );
-    }
-    // Resolved through the diagnostic form, which returns the SAME row this
-    // clause always rested on (`resolution.matched`) plus which of its three
-    // conjuncts failed. The verdict is unchanged — `matched` is exactly what
-    // `approvingArtifactAtCurrentRoundAndTip` returns, and that function is
-    // now a wrapper over this call. Only the refusal wording below differs,
-    // and only on a branch that had already decided to refuse.
-    //
-    // `resolvedApproval` stays the full `ArtifactRow`, not a boolean: the
-    // severity clause further down grades `resolvedApproval.findings` against
-    // the very artifact this clause came to rest on, and collapsing it here
-    // would silently disable that gate.
+    // **No approving review is not a finding.** The board records reviews; it
+    // does not demand one to close work. An item with no `code_review`, or
+    // with one that does not stand at the current round and tip, merges
+    // without a word from this clause. What remains below is a consistency
+    // check on a review that IS on the record and does stand.
     const resolution = await resolveApprovingArtifactAtCurrentRoundAndTip(
       input.db,
       input.item.id,
       "code_review",
     );
     const resolvedApproval = resolution.matched;
-    const atCurrentRoundAndTip = resolvedApproval !== null;
-    if (!atCurrentRoundAndTip) {
-      const round = resolution.round;
-      const tip = resolution.tip;
-
-      // ── The "reviewed nothing in particular" case ─────────────────────
-      //
-      // An approval carrying no `commitSha` at all is refused by the same
-      // clause as a genuinely stale one, so it needs a different sentence:
-      // "the item has moved since it was approved" is not what happened.
-      // A review with a null sha is not a review of an earlier
-      // commit — it is a review that never named a commit, which is the
-      // honest thing to record for work that produced no commit (a research
-      // row, a review of live-deployment behaviour). Telling that caller
-      // the item "has moved" sends them to look for a change that does not
-      // exist, and the cheapest way out of it is to attach the current tip
-      // to a review that was not about that commit — writing something
-      // slightly untrue to satisfy a gate, which is the one habit this
-      // file's refusals are otherwise careful to discourage.
-      //
-      // The check is unchanged and still refuses: with a commit recorded,
-      // an approval that cannot say which commit it covers genuinely cannot
-      // be shown to cover this one. Only the diagnosis is corrected, and
-      // the two honest exits are named.
-      if (
-        tip !== null &&
-        (await approvalsExistButNameNoCommit(input.db, input.item.id, "code_review"))
-      ) {
-        return guardNudged(
-          `The most recent code_review approval does not record which commit it applies to, so ` +
-            `it cannot be shown to cover the last recorded commit (${tip}). This is not ` +
-            `staleness — the review never named a commit. The merge was applied — if it did ` +
-            `review this commit, re-record it with commitSha set; if the work is not about a ` +
-            `commit at all, that is what ${HISTORICAL_VERIFICATION_KIND} and ` +
-            `${MERGE_OVERRIDE_KIND} are for.`,
-        );
-      }
-
-      // ── The round-drift case ──────────────────────────────────────────
-      //
-      // An approving review exists and names a commit; it is simply at a
-      // LOWER round than the item now sits at. Nothing here is staleness —
-      // the sha was never even compared, because the round conjunct failed
-      // first. The generic message below says "not for the current review
-      // round (N) and last recorded commit (S)", which describes a sha
-      // mismatch and a round mismatch with the same words, and that single
-      // ambiguity cost seven separate investigations: each one went looking
-      // for a moved commit, found the shas matching perfectly, and concluded
-      // the guard was broken.
-      //
-      // What actually happened is that `currentReviewRound` is
-      // `MAX(reviewRound)` across EVERY artifact kind (see its doc), so a
-      // `check_run`, a `commit` or a `historical_verification` recorded after
-      // an approval pushes the item to a new round and demotes that approval
-      // without touching a line of code. Naming the kind that did it is the
-      // one fact that ends the search, so this branch says it outright.
-      //
-      // The verdict is deliberately NOT changed. Cross-kind round drift is
-      // load-bearing: it is the mechanism by which a higher-round
-      // verification demotes an `lgtm_with_followups` whose follow-up is dead
-      // (see the cluster in tests/merge-guards.test.ts). Making an orphaned
-      // review qualify again would silence the dead-bargain warning that
-      // rides on the same demotion. The remedy offered is therefore the
-      // honest cheap one — re-record the review at the round that is
-      // actually current.
-      if (resolution.failedOn === "round") {
-        const approvals = resolution.approvalsAtOtherRounds;
-        const where = approvals
-          .map(
-            (a) =>
-              `round ${a.round}${a.commitSha ? ` naming sha ${a.commitSha}` : " naming no sha"}`,
-          )
-          .join(", ");
-        const movers = resolution.roundSetBy.filter((k) => k !== "code_review");
-        const blame =
-          movers.length > 0
-            ? `Round ${round} was set by ${movers.map((k) => `\`${k}\``).join(", ")}.`
-            : `Round ${round} was set by another artifact on this item.`;
-        return guardNudged(
-          `An approving code_review exists for this item at ${where}, but the item is now at ` +
-            `review round ${round}, so that approval does not qualify. ${blame} ` +
-            "This is NOT staleness: the review's commit was never compared against the tip " +
-            `(last recorded commit ${tip ?? "none"}) — the round check failed first. The item's ` +
-            "review round is MAX(review_round) across EVERY artifact kind, so recording a " +
-            "non-review artifact after a review demotes that review without anything about the " +
-            "code changing. Re-record the code_review at round " +
-            `${round} if it still applies to the current commit, or, if review really was ` +
-            "re-requested, get the re-review that the new round is asking for. The merge was " +
-            "applied — re-recording the review is what makes the merged row honest again.",
-        );
-      }
-
-      return guardNudged(
-        `The most recent code_review approval is not for the current review round (${round}) ` +
-          `and last recorded commit (${tip ?? "none"}), so the merge was applied on an approval ` +
-          `that does not cover it.` +
-          // The ledger-is-behind case, named FIRST because it is the cheapest
-          // remedy and the one this refusal used to omit entirely.
-          " If the review you are relying on names a commit that is a DESCENDANT of that sha," +
-          " the item has not moved past its review — the ledger is behind the repository, and" +
-          " nothing here is stale. Record a `commit` artifact at the reviewed commit and this" +
-          " approval applies to it." +
-          " Otherwise the item has moved since it was approved — get it re-reviewed." +
-          // Named here specifically, because this is the refusal that used to
-          // be unsatisfiable and the two remedies are for different causes.
-          // If the sha moved because the forge rewrote the commit — a squash
-          // merge, a rebase — that is not staleness and there is nothing to
-          // re-review: record the landed commit with `supersedesSha` set to
-          // the sha that WAS reviewed, and the existing approval carries
-          // forward on its own. The override below is for the other case,
-          // where something really did change and a human judges it
-          // immaterial.
-          " If the sha moved only because the commit was rewritten (a squash merge, a rebase, an" +
-          " amend), that is not staleness: record the landed commit artifact with `supersedesSha`" +
-          " set to the reviewed sha, and this approval carries forward without a new review.",
-      );
+    if (resolvedApproval === null) {
+      return guardOk;
     }
 
     // ── The severity clause ───────────────────────────────────────────────
     //
-    // Graded against `resolvedApproval` — the very artifact the three checks
-    // above came to rest on — and not against a separately-queried "latest
+    // Graded against `resolvedApproval` — the very artifact the check above
+    // came to rest on — and not against a separately-queried "latest
     // review". That is the whole point of resolving the row once: a second
     // query could grade a different artifact from the one being relied on,
     // which is the composition bug regressions (1) and (2) in this file's
     // header both were.
     //
     // **Placed last, after the override and the historical alternative have
-    // already returned, and that ordering is deliberate.** Both of those are
-    // alternatives to *having a review at all*; when either satisfies, there
-    // is no resolved approving review whose findings could be graded, so
-    // there is nothing here to say. It also means neither can be used to
-    // launder a blocking finding: they return early precisely when no
-    // approval is being relied on, whereas this clause only ever fires when
-    // one IS. An override recorded on an item that also carries a
-    // `lgtm_with_nits` with a MEDIUM does skip this check — correctly and by
-    // construction, because that is a named human judgement, permanently
-    // recorded and countable, that the remaining findings do not block. That
-    // is the same thing the hatch already does for a missing review, and
-    // `needs_approval` remains unaffected by it either way.
+    // already returned, and that ordering is deliberate.** When either
+    // satisfies, no review is being relied on, so there is nothing here to
+    // grade. An override recorded on an item that also carries a
+    // `lgtm_with_nits` with a MEDIUM does skip this check — correctly, because
+    // that is a named human judgement, permanently recorded and countable,
+    // that the remaining findings do not block.
     const blocking = blockingFindings(resolvedApproval.verdict, resolvedApproval.findings);
     if (blocking.length > 0) {
       return guardNudged(
@@ -579,76 +349,36 @@ export const mergeRequiresVisualReviewGuard: Guard = {
 };
 
 /**
- * Enforces "who may authorise" — SCHEMA.md §16's "plus an auth check per
- * `merge_authority`" and §1.3's three values:
+ * The per-`merge_authority` checks — SCHEMA.md §16's "plus an auth check per
+ * `merge_authority`".
  *
- *   - `pre_approved`    — merge when done, don't ask. Nothing further required.
- *   - `needs_approval`  — held for a human's decision: human approval is
- *     recommended for this item. **A nudge, and a guard rather than a
- *     transition ban**: every `(from, to)` pair stays legal (guard.ts's own
- *     header — "never refuse a pair outright"), and the merge goes through
- *     with the recommendation on the answer rather than standing between
- *     finished work and its merged row. §16 has no artifact kind for "a
- *     human approved the merge" — it is met by a **`merge_approval`
- *     artifact recorded by a person** at the item's tip commit — SCHEMA.md
- *     §6e, `./merge-approval.ts`.
- *
- *     **It deliberately does not read the `code_review` artifact**, however
- *     it was recorded. `created_by_type` records who *wrote* an artifact, not
- *     who *permitted* a merge, so satisfying a hold that way means recording
- *     a review as a person — which this guard's own refusal message tells
- *     callers, in terms, not to do. A requirement whose only satisfier is an
- *     act the system calls dishonest is a dead end, and its effect is a hold
- *     that does not hold: an item held for a person's decision on a
- *     customer-facing change can land minutes later with the decision never
- *     made. Reading a separate kind also makes the ordinary case expressible
- *     — a person authorising work an agent reviewed, without either claiming
- *     the other's act.
- *
- *     The composition bugs the review clauses guard against do not arise
- *     here: they concern a person's *review* being resolved to a different
- *     artifact from the one the code-review clause relies on, and these two
- *     clauses share no artifact to disagree about. The tip scope is kept for
- *     its own reason — a decision is about a specific state of the code —
- *     and a round scope is deliberately not applied, since a reviewer opening
- *     a new round should not expire a human's decision at the same commit.
- *     See `./merge-approval.ts`.
- *
- *     **The nudge still names the standing-authorisation route.** A person
- *     saying "merge this class of work without asking me each time" is
- *     expressed by setting the item's `merge_authority` to `pre_approved`,
- *     not by anything in the transition request. A caller who holds one
- *     otherwise reads this warning as "go and fetch a human" and stalls on
- *     work that was already authorised. Worth stating because the default
- *     cuts against it: an item minted by an agent lands on `needs_approval`,
- *     so the rows most likely to be covered by a standing grant are exactly
- *     the ones that do not announce it. It also still warns off the
- *     tempting-but-wrong route of recording the review as a person, which no
- *     longer satisfies this clause at all.
+ *   - `pre_approved` and `needs_approval` — **nothing further is required.**
+ *     Completing an item as merged never waits on a recorded person's
+ *     decision, whichever of the two the item carries. A person may still
+ *     record a `merge_approval` (`./merge-approval.ts`, SCHEMA.md §6e), and
+ *     the artifact kind, its person-only rule and its commit pin are all
+ *     unchanged; the merge guard does not read it.
  *   - `pr` — may merge only once the item's **newest** `pull_request`
- *     artifact reports `merged`. Unlike the three above it is not an answer
- *     to "who decides": the condition is an objective fact about a forge,
- *     so no click and no judgement satisfies it — only the PR actually
- *     landing does. **Stricter than `pre_approved`, not looser**, which is
- *     worth saying plainly because a fourth value on an authorisation enum
- *     reads like a relaxation: `pre_approved` returns ok having checked
- *     nothing, this has something real to check.
+ *     artifact reports `merged`. Unlike a decision the condition is an
+ *     objective fact about a forge, so no click and no judgement satisfies it
+ *     — only the PR actually landing does. `pre_approved` returns ok having
+ *     checked nothing; this has something real to check.
  *
  *     Newest row only, and deliberately not tip-scoped — `./merge-pull-request.ts`
- *     carries both arguments. It grants nothing about quality: the review
- *     clauses never read `mergeAuthority`, so an item on `pr` still needs its
- *     approving `code_review` (and `visual_review` when required) exactly as
- *     any other item does.
+ *     carries both arguments.
  *   - `agent_judgement` — DECISIONS.md §9: "the agent decides at the gate
  *     ... and must record a one-line rationale". No schema column or event
- *     payload carries this yet (row #27, the transition operation itself,
- *     is what will eventually write the `merge` event) — read the same way
+ *     payload carries this yet — read the same way
  *     `blocked_reason`/`pause_reason` are read here: a caller-supplied field
  *     alongside the transition request, `merge_rationale`.
+ *
+ * The id keeps its spelling for the same reason the code-review guard does:
+ * recorded refusals and events name it.
  */
 export const mergeRequiresAuthorisationGuard: Guard = {
   id: "merge.requires_authorisation",
-  description: "Entering merged requires evidence matching the item's merge_authority.",
+  description:
+    "Entering merged checks the item's merge_authority: pr needs the pull request merged and agent_judgement a rationale; pre_approved and needs_approval need nothing recorded.",
   appliesTo: (_from, to) => to === "merged",
   async check(input: GuardInput) {
     const authority = input.item.mergeAuthority;
@@ -656,42 +386,8 @@ export const mergeRequiresAuthorisationGuard: Guard = {
       return guardRejected(`Unrecognised merge_authority: ${authority}.`, { fields: ["state"] });
     }
 
-    if (authority === "pre_approved") {
-      return guardOk;
-    }
-
-    if (authority === "needs_approval") {
-      const approval = await personHasApprovedMerge(input.db, input.item.id);
-      if (!approval.satisfied) {
-        const tip = await currentTipCommitSha(input.db, input.item.id);
-        // A recommendation, never a person-only gate: the merge proceeds and
-        // the answer says human approval is recommended and how to record it
-        // afterwards. Wording is by role — never a named individual.
-        return guardNudged(
-          "merge_authority is needs_approval — human approval is recommended for this item, " +
-            "and the merge was applied without a recorded one. " +
-            (approval.staleApprovalExists
-              ? "A person did approve this item, but at a commit it has since moved past" +
-                (tip ? ` (current tip ${tip})` : "") +
-                ". The work changed after the decision was made, so the decision does not " +
-                "carry over: go back to them with what changed and record a fresh " +
-                `${MERGE_APPROVAL_KIND} naming the current commit.`
-              : `To put the record in order, have a person record a ${MERGE_APPROVAL_KIND} ` +
-                `artifact naming the commit that was merged${tip ? ` (tip is ${tip})` : ""}.`) +
-            " This is a decision, not a review: a person approving work an agent reviewed is the " +
-            "ordinary case, and it does not require them to have performed the review. Do NOT " +
-            "record the code_review as a person instead — created_by_type says who WROTE the " +
-            "artifact, so that credits a human with a review an agent performed and is not an " +
-            "authorisation at all. A merge_override does not substitute for it either; it " +
-            "widens what counts as review evidence, never who may authorise. If a person has " +
-            "already authorised this class of work in advance, that is a standing grant and " +
-            // The hyphenated spelling deliberately: that is what `update_item`
-            // accepts (`pre_approved` is the DB enum, not the API value), and
-            // a remedy naming a value the operation refuses is the
-            // unreachable-remedy failure #243 fixed elsewhere in this file.
-            'belongs on the item: set mergeAuthority to "pre-approved" with update_item.',
-        );
-      }
+    // Neither value asks for a recorded decision.
+    if (authority === "pre_approved" || authority === "needs_approval") {
       return guardOk;
     }
 

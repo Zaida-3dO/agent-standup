@@ -14,31 +14,19 @@
 //
 // **It must not promise what the state machine will then refuse.**
 //
-// Repair makes an item *transitionable*. It does not make it *closeable*.
-// An item whose work already shipped, once repaired, meets the merge gate:
-// a recorded commit, and an approving code review at the current review
-// round and tip commit. For work that finished before this installation
-// existed there is no reviewer who could honestly write one. The product's
-// answer is a `historical_verification` artifact — an inspection of merged
-// code, recorded permanently as an inspection rather than as a review — and
-// the merge gate accepts it **only while a deployment-level window is
-// open** (`ENABLE_HISTORICAL_VERIFICATION`).
+// Repair makes an item *transitionable*. Closing it then needs a recorded
+// commit; it does not need a code review or a person's approval. For work
+// that finished before this installation existed, a `historical_verification`
+// artifact — an inspection of merged code — can be recorded as well while a
+// deployment-level window is open (`ENABLE_HISTORICAL_VERIFICATION`); the
+// server sends `repair.historicalVerificationAvailable` and the limit
+// sentence from `repairOfferFor` changes to say so.
 //
-// So the outcome of a repair genuinely differs, and the difference is not
-// something the browser can determine. The server sends
-// `repair.historicalVerificationAvailable`, and this panel renders the
-// limit sentence from `repairOfferFor` **above the controls, always, before
-// the user can act** — not in a tooltip, not after the call, not in smaller
-// type than the description. The whole panel is collapsed under "Turn this
-// into a task" and styled like the rest of the page: an empty project needs
-// nothing from the person, so this is an option to open, not a fault. When a
-// repair dead-ends for already-finished work only the limit sentence changes
-// (and `data-dead-end` says so); the panel does not turn into a warning.
-//
-// The alternative — offering the buttons and letting the user discover the
-// wall — leaves them having changed live data for nothing and having to
-// work out why a refusal happened. That is the specific failure this panel
-// is shaped against.
+// The sentence renders **above the controls, always, before the user can
+// act** — not in a tooltip, not after the call, not in smaller type than the
+// description. The whole panel is collapsed under "Turn this into a task" and
+// styled like the rest of the page: an empty project needs nothing from the
+// person, so this is an option to open, not a fault.
 //
 // Hook-free and prop-driven: the input values and the busy flag are props,
 // and the two actions are callbacks. The container owns the state.

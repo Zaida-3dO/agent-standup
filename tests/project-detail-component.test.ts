@@ -262,7 +262,7 @@ describe("RepairPanel — never offer a repair without its limit", () => {
     expect(tree).toBeNull();
   });
 
-  it("renders the dead-end warning, and marks itself a dead end, when verification is unavailable", () => {
+  it("renders the closing requirement, and is not marked a dead end, when verification is unavailable", () => {
     const tree = RepairPanel({
       repair: { childless: true, historicalVerificationAvailable: false },
       projectId: "inbox",
@@ -273,11 +273,10 @@ describe("RepairPanel — never offer a repair without its limit", () => {
       onReparent: () => {},
     });
     const text = textOf(tree);
-    // The exact honesty requirement of the task.
-    expect(text).toContain("does NOT make it closeable");
+    expect(text).toContain("no review or approval is required");
     expect(withAttr(tree, "data-repair-limit")).toHaveLength(1);
     const panel = withAttr(tree, "data-dead-end")[0]!;
-    expect((panel.props as Record<string, unknown>)["data-dead-end"]).toBe("true");
+    expect((panel.props as Record<string, unknown>)["data-dead-end"]).toBe("false");
   });
 
   it("is collapsed under 'Turn this into a task', with no warning title or styling", () => {
