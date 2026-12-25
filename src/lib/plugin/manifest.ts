@@ -79,7 +79,7 @@ export const HOOK_COMMAND = `npx --no-install -p ${PACKAGE_NAME} standup-hook`;
  * run, so a refusal there refuses something that already happened.
  * `PostToolUse` and `Stop` carry nudges and telemetry and can never block —
  * an invariant the script and the service operation each enforce
- * independently (CLAUDE.md, "The phases are not symmetrical").
+ * independently (docs/how-it-fits-together.md, "The hook").
  *
  * One script on all three, not three scripts: the script branches on the
  * event type it reads from stdin, which is what keeps a machine's
