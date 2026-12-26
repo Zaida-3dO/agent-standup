@@ -61,6 +61,7 @@ import { z } from "zod";
 import { defineOperation } from "../operation";
 import type { ServiceContext } from "../context";
 import { sweepLiveness, type LivenessSweepResult } from "@/lib/liveness";
+import { tidyBoard, type TidyResult } from "@/lib/tidy";
 
 const inputSchema = z
   .object({
@@ -123,6 +124,8 @@ export interface SweepOperationOutput {
    * *would* have done, and nothing was written.
    */
   readonly dryRun: boolean;
+  /** The board's tidy rules: what they changed (or would), and what needs a person. */
+  readonly tidy: TidyResult;
 }
 
 // Stryker disable all : this metadata is a module-level literal, read into
@@ -135,7 +138,7 @@ export const sweep = defineOperation({
   name: "sweep",
   kind: "write",
   summary:
-    'Runs the liveness sweep: ages quiet sessions, releases claims held by dead ones, escalates stuck items. Pass `dryRun` to see what it would do and write nothing. `evictedWhileRunning` singles out the sessions taken from running straight to dead — the releases most likely to have hit a session that was working quietly rather than one that had stopped. `exempted` lists holders left alone despite being past the threshold, because they registered no hook and have emitted no signal, so their silence says nothing about whether they are alive; reclaiming one is deliberate surgery, done with `ownership` and `action: "takeover"`.',
+    'Runs the liveness sweep: ages quiet sessions, releases claims held by dead ones, escalates stuck items, and runs the board tidy rules (`tidy` in the answer; they only report unless the `tidy.mode` setting is `apply`). Pass `dryRun` to see what it would do and write nothing. `evictedWhileRunning` singles out the sessions taken from running straight to dead — the releases most likely to have hit a session that was working quietly rather than one that had stopped. `exempted` lists holders left alone despite being past the threshold, because they registered no hook and have emitted no signal, so their silence says nothing about whether they are alive; reclaiming one is deliberate surgery, done with `ownership` and `action: "takeover"`.',
   // Stryker restore all
   input: inputSchema,
   async handler(ctx: ServiceContext, input: SweepOperationInput): Promise<SweepOperationOutput> {
@@ -149,9 +152,15 @@ export const sweep = defineOperation({
 
     const dryRun = input.dryRun ?? false;
     const result = await sweepLiveness(ctx.db, ctx.settings, actor, { dryRun });
+    // After the ladder, so a claim it just released is seen as released.
+    const tidy = await tidyBoard(ctx.db, ctx.settings, {
+      dryRun,
+      requestId: ctx.caller.requestId,
+    });
 
     return {
       dryRun: result.dryRun,
+      tidy,
       exempted: result.exempted,
       // Serialised here rather than handed back as a `Date`: this is an
       // operation result, and every adapter renders it as JSON.

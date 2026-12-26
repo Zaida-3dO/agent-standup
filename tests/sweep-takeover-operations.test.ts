@@ -96,7 +96,7 @@ describe("sweep and takeover are registered service operations", () => {
     // MCP caller a reachable tool was out of reach and switched off the one
     // check that would have noticed if that ever became true.
     expect(OPERATION_REGISTRY.sweep.summary).toBe(
-      'Runs the liveness sweep: ages quiet sessions, releases claims held by dead ones, escalates stuck items. Pass `dryRun` to see what it would do and write nothing. `evictedWhileRunning` singles out the sessions taken from running straight to dead — the releases most likely to have hit a session that was working quietly rather than one that had stopped. `exempted` lists holders left alone despite being past the threshold, because they registered no hook and have emitted no signal, so their silence says nothing about whether they are alive; reclaiming one is deliberate surgery, done with `ownership` and `action: "takeover"`.',
+      'Runs the liveness sweep: ages quiet sessions, releases claims held by dead ones, escalates stuck items, and runs the board tidy rules (`tidy` in the answer; they only report unless the `tidy.mode` setting is `apply`). Pass `dryRun` to see what it would do and write nothing. `evictedWhileRunning` singles out the sessions taken from running straight to dead — the releases most likely to have hit a session that was working quietly rather than one that had stopped. `exempted` lists holders left alone despite being past the threshold, because they registered no hook and have emitted no signal, so their silence says nothing about whether they are alive; reclaiming one is deliberate surgery, done with `ownership` and `action: "takeover"`.',
     );
   });
 });
@@ -130,6 +130,7 @@ describeIfDb("sweep / takeover operations — against Postgres", () => {
   afterEach(async () => {
     await prisma.event.deleteMany({});
     await prisma.assignment.deleteMany({});
+    await prisma.artifact.deleteMany({});
     await prisma.item.deleteMany({});
   });
 
@@ -572,5 +573,155 @@ describeIfDb("sweep / takeover operations — against Postgres", () => {
       }).call("takeover", takeoverInput(itemId))) as { holderLiveness: string };
       expect(result.holderLiveness).toBe("dead");
     });
+  });
+
+  // One board, one row per rule and per doubt, walked report -> apply -> undo.
+  it("tidies by fixed rules: reports, then applies only what is certain, reversibly", async () => {
+    const old = new Date(Date.now() - 10 * 86_400_000);
+    const past = new Date(Date.now() - 1000);
+    let n = 0;
+    const make = async (label: string, data: Record<string, unknown> = {}) => {
+      const id = `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
+      await prisma.item.create({
+        data: {
+          id,
+          title: label,
+          body: "b",
+          kind: "task",
+          state: "executing",
+          originType: "auto",
+          area: "test-area",
+          mergeAuthority: "needs_approval",
+          updatedAt: old,
+          ...data,
+        },
+      });
+      return id;
+    };
+    const released = (itemId: string) =>
+      prisma.assignment.create({
+        data: {
+          itemId,
+          holderType: "agent",
+          holderId: "a",
+          sessionId: "gone",
+          rootSessionId: "gone",
+          machine: "laptop",
+          role: "builder",
+          claimedAt: old,
+          releasedAt: old,
+        },
+      });
+    const pr = (itemId: string, body: string, ref = "https://example.test/pull/1") =>
+      prisma.artifact.create({
+        data: {
+          itemId,
+          kind: "pull_request",
+          body,
+          ref,
+          createdByType: "agent",
+          createdById: "a",
+          createdAt: old,
+        },
+      });
+
+    const abandoned = await make("abandoned");
+    await released(abandoned);
+    const recent = await make("recent", { updatedAt: new Date() });
+    await released(recent);
+    await make("never claimed");
+    const held = await make("held");
+    await prisma.assignment.create({
+      data: {
+        itemId: held,
+        holderType: "agent",
+        holderId: "a",
+        sessionId: "live",
+        rootSessionId: "live",
+        machine: "laptop",
+        role: "builder",
+        claimedAt: old,
+      },
+    });
+    const landed = await make("landed", { state: "in_review" });
+    await pr(landed, "open");
+    await pr(landed, "merged");
+    const half = await make("half landed", { state: "in_review" });
+    await pr(half, "merged");
+    await pr(half, "open", "https://example.test/pull/2");
+    const timed = await make("timed", {
+      state: "blocked",
+      blockedReason: "waiting for the window",
+      blockedOnType: "time",
+      unblockAt: past,
+      updatedAt: new Date(),
+    });
+    const delivered = await make("delivered", { state: "merged" });
+    const waiting = await make("waiting", {
+      state: "paused",
+      pauseReason: "after the other one",
+      resumeCondition: `when ${delivered} lands`,
+    });
+    const container = await make("container", { state: "on_deck" });
+    await make("child", { state: "merged", parentId: container, kind: "subtask", depth: 2 });
+
+    const run = async (mode: "report" | "apply", dryRun = false) => {
+      const tidying = new ServiceRuntime({
+        transaction: prismaTransactionRunner(prisma),
+        resolveSnapshot: async () => ({
+          ...defaultSnapshot(),
+          values: { ...defaultSnapshot().values, "tidy.mode": mode },
+        }),
+      });
+      return (await tidying.call("sweep", { dryRun })).tidy;
+    };
+    const summary = (entries: readonly { title: string; rule: string; to?: string }[]) =>
+      entries.map((e) => `${e.title}: ${e.rule} -> ${e.to ?? "?"}`).sort();
+    const stateOf = async (id: string) =>
+      (await prisma.item.findUniqueOrThrow({ where: { id } })).state;
+
+    const expected = [
+      "abandoned: abandoned -> on_deck",
+      "container: children_done -> merged",
+      "landed: landed -> merged",
+      "timed: unblocked -> on_deck",
+      "waiting: unblocked -> on_deck",
+    ];
+    for (const report of [await run("report"), await run("apply", true)]) {
+      expect(report.applied).toBe(false);
+      expect(summary(report.changes)).toEqual(expected);
+      expect(summary(report.proposals)).toEqual(["half landed: landed -> merged"]);
+    }
+    expect(await stateOf(abandoned)).toBe("executing");
+    expect(await prisma.event.count()).toBe(0);
+
+    const done = await run("apply");
+    expect(done.applied).toBe(true);
+    expect(summary(done.changes)).toEqual(expected);
+    expect(await Promise.all([abandoned, landed, timed, waiting, container].map(stateOf))).toEqual([
+      "on_deck",
+      "merged",
+      "on_deck",
+      "on_deck",
+      "merged",
+    ]);
+    expect(await Promise.all([recent, held, half].map(stateOf))).toEqual([
+      "executing",
+      "executing",
+      "in_review",
+    ]);
+
+    // The event says why, and carries the call that puts the item back.
+    const event = await prisma.event.findFirstOrThrow({ where: { itemId: timed } });
+    expect(event.body).toContain("which has passed");
+    const { undo } = event.payload as { undo: Record<string, unknown> };
+    await runtime.call("transition_item", undo);
+    const back = await prisma.item.findUniqueOrThrow({ where: { id: timed } });
+    expect([back.state, back.blockedReason]).toEqual(["blocked", "waiting for the window"]);
+    const closed = await prisma.event.findFirstOrThrow({ where: { itemId: landed } });
+    await runtime.call("transition_item", (closed.payload as { undo: object }).undo);
+    expect(await stateOf(landed)).toBe("in_review");
+    // Nothing is left to do a second time, apart from what was just put back.
+    expect(summary((await run("apply", true)).changes)).toEqual(["timed: unblocked -> on_deck"]);
   });
 });
