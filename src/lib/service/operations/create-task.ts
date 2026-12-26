@@ -25,10 +25,6 @@ import {
   COMMON_CREATE_CONDITIONALLY_REQUIRED,
   commonCreateShape,
   insertItem,
-  areaSpellingCheck,
-  areaSpellingMessage,
-  originPersonCheck,
-  originPersonMessage,
   toCreatedWriteRecord,
   type CommonCreateInput,
   type CreatedItem,
@@ -95,9 +91,7 @@ const inputSchema = z
      */
     projectId: z.string().trim().min(1, "projectId is required"),
   })
-  .strict()
-  .refine(originPersonCheck, originPersonMessage)
-  .refine(areaSpellingCheck, areaSpellingMessage);
+  .strict();
 
 export type CreateTaskInput = z.infer<typeof inputSchema>;
 

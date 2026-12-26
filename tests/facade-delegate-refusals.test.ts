@@ -109,12 +109,13 @@ describeIfDb("a facade's delegate schema refuses by name", () => {
     it("names `areas` with invalid_input when neither spelling is supplied", async () => {
       const rejection = await rejectionOf("create_work", {
         ...work("Let people reset a password"),
-        repo: "a-repo-name",
+        type: "project",
+        projectId: undefined,
       });
 
       expect(rejection.code).toBe("invalid_input");
       expect(rejection.fields).toContain("areas");
-      expect(rejection.message).toContain("exactly one of area or areas is required");
+      expect(rejection.message).toContain("send area");
     });
 
     // The other half of the same rule, and the mistake a caller who read
@@ -124,13 +125,13 @@ describeIfDb("a facade's delegate schema refuses by name", () => {
       const rejection = await rejectionOf("create_work", {
         ...work("Both spellings at once"),
         area: "api",
-        areas: ["api"],
+        areas: ["infra"],
         originType: "auto",
       });
 
       expect(rejection.code).toBe("invalid_input");
       expect(rejection.fields).toContain("areas");
-      expect(rejection.message).toContain("exactly one of area or areas is required");
+      expect(rejection.message).toContain("not both");
     });
   });
 
@@ -148,20 +149,6 @@ describeIfDb("a facade's delegate schema refuses by name", () => {
       expect(rejection.code).toBe("invalid_input");
       expect(rejection.fields).toContain("originPersonId");
       expect(rejection.message).toContain("originPersonId is required when originType is person");
-    });
-  });
-
-  describe("the refusal points at a contract that states the rule", () => {
-    // The pointer must name the DELEGATE, because that is where the
-    // conditional rule is written down. Pointing at `create_work` would
-    // send a caller to a contract that does not state it.
-    //
-    // Fails if `parseDelegateInput` is passed the facade's own name.
-    it("names create_task, not create_work", async () => {
-      const rejection = await rejectionOf("create_work", work("Which contract"));
-
-      expect(rejection.message).toContain("create_task");
-      expect(rejection.message).toContain("describe_tool");
     });
   });
 

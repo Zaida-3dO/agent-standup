@@ -227,7 +227,7 @@ export const ownership = defineOperation({
   name: "ownership",
   kind: "write",
   summary:
-    "Changes who holds an item — say which way with action. claim takes it, in a role, for a holder. release gives up YOUR OWN row and cannot end anybody else's. takeover displaces the current holder, naming both the session being displaced and the one taking over, and does not stop the displaced session — so it needs a reason when that holder may still be alive.",
+    "Changes who holds an item — say which way with action. claim takes it, in a role, for a holder. release gives up YOUR OWN row and cannot end anybody else's. takeover displaces the current holder, naming both the session being displaced and the one taking over, and does not stop the displaced session — so it needs a reason when that holder may still be alive. An agent claim needs only itemId, role and sessionId (or leaseKey); a release needs only itemId and sessionId or leaseKey, and ignores the rest.",
   contract: {
     rules: [
       {

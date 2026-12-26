@@ -29,10 +29,6 @@ import {
   ancestorDepthOf,
   commonCreateShape,
   insertItem,
-  areaSpellingCheck,
-  areaSpellingMessage,
-  originPersonCheck,
-  originPersonMessage,
   toCreatedWriteRecord,
   type CommonCreateInput,
   type CreatedItem,
@@ -46,9 +42,7 @@ const inputSchema = z
     /** Null/omitted = a root project. This is the ambiguity the three explicit operations remove. */
     parentId: z.string().min(1).optional(),
   })
-  .strict()
-  .refine(originPersonCheck, originPersonMessage)
-  .refine(areaSpellingCheck, areaSpellingMessage);
+  .strict();
 
 export type CreateItemInput = z.infer<typeof inputSchema>;
 

@@ -210,7 +210,18 @@ async function resolveClaimMachine(
     `SELECT "machine" FROM "Session" WHERE "id" = $1`,
     sessionId,
   );
-  const machine = rows[0]?.machine;
+  let machine = rows[0]?.machine;
+  if (machine === undefined) {
+    // Unregistered: this session's last claim says where it runs, else the
+    // machine the request proved.
+    const earlier = await ctx.db.$queryRawUnsafe<{ machine: string }[]>(
+      `SELECT "machine" FROM "Assignment" WHERE "sessionId" = $1
+        ORDER BY "claimedAt" DESC LIMIT 1`,
+      sessionId,
+    );
+    machine = earlier[0]?.machine ?? ctx.caller.machine;
+    if (machine !== undefined) ctx.filled?.push(`machine: filled "${machine}"`);
+  }
   if (machine === undefined) {
     throw new InvalidInputError(
       `This claim omitted \`machine\` and session ${sessionId} has not ` +
@@ -288,7 +299,7 @@ export const claim = defineOperation({
     rules: [
       {
         fields: ["leaseKey"],
-        rule: "IDENTITY IS ONE FIELD NOW. `leaseKey` carries `rootSessionId`, `sessionId`, `holderType` and `holderId` together, and a claim stating NEITHER a `leaseKey` nor that set of legacy fields is REFUSED rather than defaulted. A key comes from a claim response — that is the only call that issues one, since a key names a holder and registering is not holding. If you were dispatched, ask the agent that dispatched you for its key, exactly as you would once have asked for its `rootSessionId`. If you are an orchestrator holding no key yet, make your first claim with the legacy fields and use the key it returns from then on.",
+        rule: "IDENTITY IS ONE FIELD NOW. `leaseKey` carries `rootSessionId`, `sessionId`, `holderType` and `holderId` together, and a claim stating NEITHER a `leaseKey` nor a session is REFUSED. With a session and no key, `holderType` defaults to `agent` and `holderId` to the session id. A key comes from a claim response — that is the only call that issues one, since a key names a holder and registering is not holding. If you were dispatched, ask the agent that dispatched you for its key, exactly as you would once have asked for its `rootSessionId`. If you are an orchestrator holding no key yet, make your first claim with the legacy fields and use the key it returns from then on.",
       },
       {
         fields: ["rootSessionId", "sessionId", "holderType", "holderId"],
@@ -331,7 +342,7 @@ export const claim = defineOperation({
       },
       {
         fields: ["machine", "sessionId"],
-        rule: "`machine` is optional only for a session that has already registered: it is inherited from `Session.machine`. An UNREGISTERED session omitting it is refused by name rather than having a machine guessed for it — either register the session first with `session` action register, or pass `machine` on this call.",
+        rule: "`machine` is optional only for a session that has already registered: it is inherited from `Session.machine`. An UNREGISTERED session omitting it gets the machine of its last claim, else the one the request authenticated as; with neither it is refused — register with `session` action register, or pass `machine`.",
       },
     ],
     example: {

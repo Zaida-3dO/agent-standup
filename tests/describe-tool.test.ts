@@ -148,22 +148,11 @@ describe("describe_tool returns one tool's full contract", () => {
   // which the parse cannot see — so a payload saying only `"required":
   // false` while `rules` calls it required in practice states both halves
   // and reconciles neither, and the half read first is the misleading one.
-  it("marks originType conditionally required rather than plainly optional", async () => {
+  it("marks area conditionally required rather than plainly optional", async () => {
     const contract = await contractFor("create_work");
-    const originType = contract.fields.find((entry) => entry.name === "originType");
-    expect(originType).toBeDefined();
-
-    // Still optional in the schema, because it genuinely may be omitted by
-    // the large class of callers that inherit it. Flipping this to `true`
-    // would be the opposite lie — telling them to send a value they do not
-    // need. Fails if someone "resolves" the contradiction that way.
-    expect(originType!.required).toBe(false);
-
-    // And carries the condition that makes it required for everyone else.
-    // Fails if the marker is dropped, which is the state the schema and the
-    // rules contradicted each other in.
-    expect(originType!.conditionallyRequired).toBeDefined();
-    expect(originType!.conditionallyRequired).toMatch(/personId/);
+    const area = contract.fields.find((entry) => entry.name === "area");
+    expect(area?.required).toBe(false);
+    expect(area?.conditionallyRequired).toMatch(/project/);
   });
 
   it("marks originPersonId conditionally required, naming what triggers it", async () => {
@@ -185,8 +174,8 @@ describe("describe_tool returns one tool's full contract", () => {
     // contract and forgotten on another — the drift this sharing prevents.
     for (const tool of ["create_work", "create_task", "create_subtask", "create_project"]) {
       const contract = await contractFor(tool);
-      const originType = contract.fields.find((entry) => entry.name === "originType");
-      expect(originType?.conditionallyRequired, tool).toBeDefined();
+      const area = contract.fields.find((entry) => entry.name === "area");
+      expect(area?.conditionallyRequired, tool).toBeDefined();
     }
   });
 

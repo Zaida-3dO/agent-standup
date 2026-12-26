@@ -1109,9 +1109,16 @@ describeIfDb("record_artifact (#98), against Postgres", () => {
         },
       });
 
-      const error = await recordFails({ itemId, artifactKind: "plan", sessionId: "session-1" });
-      // A released assignment is not a live one — crediting it would let a
-      // finished session keep producing attributed artifacts.
+      // A released assignment is not a live one, so its holder is not
+      // credited: the calling session is, and a decision is refused outright.
+      const plan = await record({ itemId, artifactKind: "plan", sessionId: "session-1" });
+      expect(plan.createdById).toBe("session-1");
+      const error = await recordFails({
+        itemId,
+        artifactKind: "merge_approval",
+        commitSha: "abc1234",
+        sessionId: "session-1",
+      });
       expect(error.code).toBe("invalid_input");
     });
   });

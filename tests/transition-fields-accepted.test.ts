@@ -217,26 +217,19 @@ describeIfDb("fields acceptance through the real operations", () => {
   });
 
   describe("AC2 — a misspelled key is refused with the accepted spelling named", () => {
-    it("refuses camelCase blockedReason and names blocked_reason", async () => {
-      // The camelCase case. Without the check, both spellings are
-      // accepted and dropped, and then the blocked guard refuses for the
-      // snake_case fields being missing — two contradictory answers to one
-      // call, neither of which mentions the spelling that caused it.
+    it("reads camelCase spellings, and ignores item facts a move does not write", async () => {
       const id = await createTask("executing");
-      const error = await failedTransition({
+      const moved = (await runtime.call("transition_item", {
         id,
-        to: "blocked",
-        fields: { blockedReason: "waiting", blockedOnType: "person" },
-      });
+        state: "Blocked",
+        fields: { blockedReason: "waiting", blockedOnType: "external", branch: "x" },
+      })) as unknown as { item: { state: string }; filled: string[] };
 
-      expect(error.code).toBe("invalid_input");
-      expect(error.fields).toEqual(["blockedReason", "blockedOnType"]);
-      expect(error.message).toContain("blocked_reason");
-      expect(error.message).toContain("blocked_on_type");
-      // Not the blocked guard: the point is that a mistyped key is answered
-      // as a mistyped key, before any guard gets to refuse for a different
-      // reason.
-      expect(error.guard).toBeUndefined();
+      expect(moved.item.state).toBe("blocked");
+      expect(moved.filled).toContain("blockedReason: read as blocked_reason");
+      expect(moved.filled).toContain(
+        "fields.branch: not applied by a move; set it with update_item",
+      );
     });
 
     it("reports every offending key in one message, not one per round trip", async () => {
@@ -244,13 +237,10 @@ describeIfDb("fields acceptance through the real operations", () => {
       const error = await failedTransition({
         id,
         to: "blocked",
-        fields: { blockedReason: "a", unblockAT: "b", totalNonsenseKey: "c" },
+        fields: { nonsenseOne: "a", totalNonsenseKey: "c" },
       });
 
-      expect(error.fields).toEqual(["blockedReason", "unblockAT", "totalNonsenseKey"]);
-      expect(error.message).toContain("blocked_reason");
-      // The reported near-miss that a case-sensitive compare would miss.
-      expect(error.message).toContain("unblock_at");
+      expect(error.fields).toEqual(["nonsenseOne", "totalNonsenseKey"]);
       expect(error.message).toContain("totalNonsenseKey");
     });
 

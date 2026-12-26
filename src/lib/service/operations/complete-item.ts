@@ -34,6 +34,7 @@ import {
   DECISION_CHAR_MIN,
   HOW_VERIFIED_CHAR_CAP,
   NON_DELIVERY_STATES,
+  isNonDeliveryState,
   NOT_DONE_MAX,
   NOT_DONE_MIN,
   NOT_DONE_REASONS,
@@ -247,7 +248,9 @@ const contract = {
         `Entries are rejected, never truncated, and an entry at least ` +
         `${Math.round(SIMILARITY_REJECT_AT * 100)}% similar to something already in this item's ` +
         `own history is refused. Internal vocabulary — raw field names, review shorthand — is ` +
-        `also refused: a summary is written for a reader of the work, not of the system.`,
+        `also refused: a summary is written for a reader of the work, not of the system. An ` +
+        `issue or PR number belongs in \`how_verified\`; a bracketed one elsewhere is taken out ` +
+        `for you. Text a little over a cap is accepted whole.`,
     },
     {
       fields: ["fields", "summary"],
@@ -315,6 +318,18 @@ export interface CompleteItemResult {
    * fully-evidenced completion answers exactly as before nudges existed.
    */
   readonly nudges?: readonly GuardNudge[];
+}
+
+/** A summary of the right shape for this call, to copy. */
+function passingSummary(input: CompleteItemInput): unknown {
+  const shape = isNonDeliveryState(input.to) ? contract.examples[0] : contract.example;
+  if (isNonDeliveryState(input.to) || !input.summary.user_facing) return shape.summary;
+  const { how_verified: _unused, ...rest } = contract.example.summary;
+  return {
+    ...rest,
+    user_facing: true,
+    what_to_test: [{ text: "Send 61 requests in a minute; the last one is turned away." }],
+  };
 }
 
 function toCandidate(summary: CompleteItemInput["summary"]): SummaryCandidate {
@@ -427,7 +442,9 @@ export const completeItem = defineOperation({
   name: "complete_item",
   kind: "write",
   summary:
-    "Finishes an item: moves it into a completed state and records the closing summary that state requires.",
+    "Finishes an item: moves it into a completed state and records the closing summary that state requires. " +
+    "Empty not_done and watch_for may be left out; what_to_test and how_verified are read according to user_facing, " +
+    "and the answer's filled list says what was changed.",
   contract,
   // Stryker restore all
   input: inputSchema,
@@ -482,9 +499,12 @@ export const completeItem = defineOperation({
       ...notDoneProofIssues,
     ];
     if (allIssues.length > 0) {
+      // Everything wrong in one answer, with a shape that would pass.
       throw new GuardRejectedError(
         "summaries.required_and_valid",
-        allIssues.map((i) => i.message).join(" "),
+        `${allIssues.map((i) => i.message).join(" ")} A summary that passes: ${JSON.stringify(
+          passingSummary(input),
+        )}`,
         { fields: [...new Set(allIssues.map((i) => i.field))], details: { issues: allIssues } },
       );
     }

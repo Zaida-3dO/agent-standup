@@ -214,7 +214,7 @@ export const record = defineOperation({
   name: "record",
   kind: "write",
   summary:
-    "Puts something on an item's record — say which with action. checkpoint is your resume point and NEEDS A LIVE ASSIGNMENT, refusing with conflict when you hold none. note is a plain remark and needs no assignment at all, which makes it the right call for a dispatched agent that was never assigned. artifact records a produced thing — a plan, a review, a commit, a check run — under artifactKind. blocked_on_tool reports a tool you could not use for work the item asked of you.",
+    "Puts something on an item's record — say which with action. checkpoint is your resume point and NEEDS A LIVE ASSIGNMENT, refusing with conflict when you hold none. note is a plain remark and needs no assignment at all, which makes it the right call for a dispatched agent that was never assigned. artifact records a produced thing — a plan, a review, a commit, a check run — under artifactKind. blocked_on_tool reports a tool you could not use for work the item asked of you. A headline on a note or artifact goes on the first line of its body; an artifact with no createdBy is credited to your session.",
   contract: {
     rules: [
       {

@@ -166,12 +166,12 @@ export const createWork = defineOperation({
   name: "create_work",
   kind: "write",
   summary:
-    "Creates a project, a task or a subtask — say which with type; it is never inferred. A task takes projectId (a real project's id; the Inbox takes no new work, so list projects first with project list); a subtask takes taskId; a project takes neither, and a mismatched pair is refused rather than guessed. Tasks and subtasks have their own state and can be transitioned; a project derives its column from its children and cannot. The board is read by people: title is a short name (a few words); headline is one plain sentence that says something the title does not; neither carries dates, ids, quotes, approvals, codenames, branch names or versions. Create a task only for a result a person would recognise or check, and record implementation steps as loops on it, not subtasks. Anything big or technical goes in a document, not the title, headline or body.",
+    "Creates a project, a task or a subtask — say which with type, or let projectId or taskId say it. Send only what the parent does not already say: area, repo and origin are inherited. A task takes projectId (a real project's id; the Inbox takes no new work, so list projects first with project list); a subtask takes taskId; a project takes neither, and a mismatched pair is refused rather than guessed. Tasks and subtasks have their own state and can be transitioned; a project derives its column from its children and cannot. The board is read by people: title is a short name (a few words); headline is one plain sentence that says something the title does not; neither carries dates, ids, quotes, approvals, codenames, branch names or versions. Create a task only for a result a person would recognise or check, and record implementation steps as loops on it, not subtasks. Anything big or technical goes in a document, not the title, headline or body.",
   contract: {
     rules: [
       {
         fields: ["type"],
-        rule: "Required. `task` requires `projectId`; `subtask` requires `taskId`; `project` accepts neither. Supplying the wrong parent for the type, or omitting the one it needs, is refused — the kind is never inferred from which pointer happened to be present.",
+        rule: "Read from `projectId` (task) or `taskId` (subtask) when omitted; a project must say so. `task` requires `projectId`; `subtask` requires `taskId`; `project` accepts neither. Supplying the wrong parent for the type, or omitting the one it needs, is refused — the kind is never inferred from which pointer happened to be present.",
       },
       TITLE_CONVENTION_CONTRACT_RULE,
       ...COMMON_CREATE_RULES,
@@ -181,8 +181,6 @@ export const createWork = defineOperation({
       type: "task",
       title: "Let people reset a forgotten password",
       body: "The reset link expires too fast.",
-      area: "web",
-      originType: "auto",
       projectId: "<a project id from a project listing>",
     },
   },

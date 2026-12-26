@@ -19,10 +19,6 @@ import {
   COMMON_CREATE_CONDITIONALLY_REQUIRED,
   commonCreateShape,
   insertItem,
-  areaSpellingCheck,
-  areaSpellingMessage,
-  originPersonCheck,
-  originPersonMessage,
   toCreatedWriteRecord,
   type CommonCreateInput,
   type CreatedItem,
@@ -30,11 +26,7 @@ import {
   TITLE_CONVENTION_CONTRACT_RULE,
 } from "../items/create-core";
 
-const inputSchema = z
-  .object(commonCreateShape)
-  .strict()
-  .refine(originPersonCheck, originPersonMessage)
-  .refine(areaSpellingCheck, areaSpellingMessage);
+const inputSchema = z.object(commonCreateShape).strict();
 
 export type CreateProjectInput = z.infer<typeof inputSchema>;
 

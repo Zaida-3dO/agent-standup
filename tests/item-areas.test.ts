@@ -205,7 +205,7 @@ describeIfDb("item areas", () => {
       const rejection = await rejectionOf("create_project", base("No area anywhere"));
 
       expect(rejection.code).toBe("invalid_input");
-      expect(rejection.message).toContain("exactly one of area or areas");
+      expect(rejection.message).toContain("send area");
     });
 
     // Fails if `areaSpellingCheck`'s `!==` is loosened to a `||`-style
@@ -220,7 +220,7 @@ describeIfDb("item areas", () => {
       });
 
       expect(rejection.code).toBe("invalid_input");
-      expect(rejection.message).toContain("exactly one of area or areas");
+      expect(rejection.message).toContain("not both");
     });
 
     // Fails if `.min(1)` is dropped from the `areas` array schema — an

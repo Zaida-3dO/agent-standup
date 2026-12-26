@@ -361,9 +361,12 @@ describeIfDb("ownership, against Postgres", () => {
       // would get no signal that the field did nothing.
       const refusal = await refusalFrom(
         runtime.call("ownership", {
-          action: "release",
+          action: "takeover",
           itemId: "item-1",
-          sessionId: "sess-1",
+          fromSessionId: "sess-1",
+          bySessionId: "sess-2",
+          holderType: "agent",
+          holderId: "agent-a",
           leaseKey: "lk1.aaaa.bbbb",
         }),
       );

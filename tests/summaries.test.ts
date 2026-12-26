@@ -13,6 +13,7 @@ import {
   DECISION_CHAR_MIN,
   DELIVERY_STATES,
   HOW_VERIFIED_CHAR_CAP,
+  hardCap,
   NON_DELIVERY_STATES,
   JARGON_TERMS,
   NOT_DONE_MAX,
@@ -128,12 +129,12 @@ describe("what a completed state requires depends on whether it claims delivery"
   });
 
   it("refuses a decision one character over the cap, and does not shorten it", () => {
-    const overLong = "x".repeat(DECISION_CHAR_CAP + 1);
+    const overLong = "x".repeat(hardCap(DECISION_CHAR_CAP) + 1);
     const candidate = nonDeliveryCandidate({ decision: overLong });
     const issues = validateSummaryShape(candidate, "cancelled");
     expect(issues.some((i) => i.field === "decision" && i.rule === "max_length")).toBe(true);
     // Reject, never truncate — the caller gets back what they sent.
-    expect(candidate.decision).toHaveLength(DECISION_CHAR_CAP + 1);
+    expect(candidate.decision).toHaveLength(hardCap(DECISION_CHAR_CAP) + 1);
   });
 
   it("applies the jargon denylist to decision like every other prose field", () => {
@@ -314,7 +315,7 @@ describe("the user_facing branch (SCHEMA.md §5: 'forces the branch below')", ()
 
 describe("reject-don't-truncate (SCHEMA.md §5, static validator 1) — AC3", () => {
   it("refuses a shipped entry one character over the 120-char cap, and does not shorten it", () => {
-    const overLong = "x".repeat(SHIPPED_CHAR_CAP + 1);
+    const overLong = "x".repeat(hardCap(SHIPPED_CHAR_CAP) + 1);
     const candidate = baseCandidate({ shipped: [overLong] });
     const issues = validateSummaryShape(candidate);
 
@@ -326,7 +327,7 @@ describe("reject-don't-truncate (SCHEMA.md §5, static validator 1) — AC3", ()
     // the assertion above (report a violation) while also handing back a
     // cut string; this is the second half of AC3 the brief calls out
     // explicitly ("assert...the stored value was not silently shortened").
-    expect(candidate.shipped[0]).toHaveLength(SHIPPED_CHAR_CAP + 1);
+    expect(candidate.shipped[0]).toHaveLength(hardCap(SHIPPED_CHAR_CAP) + 1);
     expect(candidate.shipped[0]).toBe(overLong);
   });
 
@@ -337,7 +338,7 @@ describe("reject-don't-truncate (SCHEMA.md §5, static validator 1) — AC3", ()
   });
 
   it("refuses an over-length not_done text without shortening it", () => {
-    const overLong = "y".repeat(NOT_DONE_TEXT_CHAR_CAP + 1);
+    const overLong = "y".repeat(hardCap(NOT_DONE_TEXT_CHAR_CAP) + 1);
     const candidate = baseCandidate({ not_done: [{ text: overLong, reason: "descoped" }] });
     const issues = validateSummaryShape(candidate);
     expect(issues.some((i) => i.field === "not_done" && i.rule === "max_length")).toBe(true);
@@ -345,7 +346,7 @@ describe("reject-don't-truncate (SCHEMA.md §5, static validator 1) — AC3", ()
   });
 
   it("refuses an over-length how_verified without shortening it", () => {
-    const overLong = "z".repeat(HOW_VERIFIED_CHAR_CAP + 1);
+    const overLong = "z".repeat(hardCap(HOW_VERIFIED_CHAR_CAP) + 1);
     const candidate = baseCandidate({ how_verified: overLong });
     const issues = validateSummaryShape(candidate);
     expect(issues.some((i) => i.field === "how_verified" && i.rule === "max_length")).toBe(true);
@@ -696,7 +697,7 @@ describe("validateSummaryShape rejects malformed entries instead of throwing", (
     const issues = validateSummaryShape(
       {
         ...baseCandidate({ user_facing: true, how_verified: undefined }),
-        shipped: ["x".repeat(SHIPPED_CHAR_CAP + 1)],
+        shipped: ["x".repeat(hardCap(SHIPPED_CHAR_CAP) + 1)],
         what_to_test: ["a bare string"],
       } as unknown as SummaryCandidate,
       "research_done",
@@ -726,7 +727,7 @@ describe("issue messages name the caller's own entry index", () => {
     const issues = validateSummaryShape(
       {
         ...baseCandidate(),
-        shipped: [123, "x".repeat(SHIPPED_CHAR_CAP + 1)],
+        shipped: [123, "x".repeat(hardCap(SHIPPED_CHAR_CAP) + 1)],
       } as unknown as SummaryCandidate,
       "merged",
     );
@@ -747,7 +748,7 @@ describe("issue messages name the caller's own entry index", () => {
     const issues = validateSummaryShape(
       {
         ...baseCandidate(),
-        shipped: [null, 7, "x".repeat(SHIPPED_CHAR_CAP + 1)],
+        shipped: [null, 7, "x".repeat(hardCap(SHIPPED_CHAR_CAP) + 1)],
       } as unknown as SummaryCandidate,
       "merged",
     );
@@ -761,7 +762,7 @@ describe("issue messages name the caller's own entry index", () => {
     const issues = validateSummaryShape(
       {
         ...baseCandidate(),
-        watch_for: [null, "x".repeat(WATCH_FOR_CHAR_CAP + 1)],
+        watch_for: [null, "x".repeat(hardCap(WATCH_FOR_CHAR_CAP) + 1)],
       } as unknown as SummaryCandidate,
       "merged",
     );
@@ -780,7 +781,7 @@ describe("issue messages name the caller's own entry index", () => {
         ...baseCandidate(),
         not_done: [
           "a bare string",
-          { text: "x".repeat(NOT_DONE_TEXT_CHAR_CAP + 1), reason: "made-up" },
+          { text: "x".repeat(hardCap(NOT_DONE_TEXT_CHAR_CAP) + 1), reason: "made-up" },
         ],
       } as unknown as SummaryCandidate,
       "merged",
@@ -799,7 +800,10 @@ describe("issue messages name the caller's own entry index", () => {
     const issues = validateSummaryShape(
       {
         ...baseCandidate({ user_facing: true, how_verified: undefined }),
-        what_to_test: ["a bare string", { text: "x".repeat(WHAT_TO_TEST_TEXT_CHAR_CAP + 1) }],
+        what_to_test: [
+          "a bare string",
+          { text: "x".repeat(hardCap(WHAT_TO_TEST_TEXT_CHAR_CAP) + 1) },
+        ],
       } as unknown as SummaryCandidate,
       "research_done",
     );
@@ -1033,35 +1037,37 @@ describe("summary refusals disclose their limits", () => {
  * guess, "1 over" reads as an instruction.
  */
 describe("length refusals state the overage", () => {
-  it("reports an over-by-one decision as 1 over, singular", () => {
-    const overLong = "x".repeat(DECISION_CHAR_CAP + 1);
+  it("reports the overage against the stated cap", () => {
+    const overLong = "x".repeat(hardCap(DECISION_CHAR_CAP) + 1);
     const issues = validateSummaryShape(nonDeliveryCandidate({ decision: overLong }), "wont_do");
     const tooLong = issues.find((i) => i.field === "decision" && i.rule === "max_length");
     expect(tooLong).toBeDefined();
-    expect(tooLong?.message).toContain(`${DECISION_CHAR_CAP + 1} characters, 1 over`);
-    // Singular, and phrased as an instruction rather than arithmetic homework.
-    expect(tooLong?.message).toContain("Remove at least 1 character and");
-    expect(tooLong?.message).not.toContain("1 characters and");
+    expect(tooLong?.message).toContain(
+      `${hardCap(DECISION_CHAR_CAP) + 1} characters, ${hardCap(DECISION_CHAR_CAP) + 1 - DECISION_CHAR_CAP} over`,
+    );
+    expect(tooLong?.message).toContain("Remove at least");
   });
 
   it("reports a larger overage with the exact difference and a plural", () => {
     const over = 49;
-    const overLong = "y".repeat(SHIPPED_CHAR_CAP + over);
+    const overLong = "y".repeat(hardCap(SHIPPED_CHAR_CAP) + over);
     const issues = validateSummaryShape(baseCandidate({ shipped: [overLong] }));
     const tooLong = issues.find((i) => i.field === "shipped" && i.rule === "max_length");
     expect(tooLong).toBeDefined();
     expect(tooLong?.message).toContain(
-      `shipped[0] is ${SHIPPED_CHAR_CAP + over} characters, ${over} over the ` +
+      `shipped[0] is ${hardCap(SHIPPED_CHAR_CAP) + over} characters, ${hardCap(SHIPPED_CHAR_CAP) + over - SHIPPED_CHAR_CAP} over the ` +
         `${SHIPPED_CHAR_CAP}-character cap`,
     );
-    expect(tooLong?.message).toContain(`Remove at least ${over} characters`);
+    expect(tooLong?.message).toContain(
+      `Remove at least ${hardCap(SHIPPED_CHAR_CAP) + over - SHIPPED_CHAR_CAP} characters`,
+    );
   });
 
   it("still refuses to truncate, and still says so", () => {
     // The policy is load-bearing: silently shortening a field that explains
     // why work was abandoned would be worse than refusing it.
     const issues = validateSummaryShape(
-      baseCandidate({ shipped: ["z".repeat(SHIPPED_CHAR_CAP + 1)] }),
+      baseCandidate({ shipped: ["z".repeat(hardCap(SHIPPED_CHAR_CAP) + 1)] }),
     );
     const tooLong = issues.find((i) => i.field === "shipped" && i.rule === "max_length");
     expect(tooLong?.message).toContain("not be truncated for you");
@@ -1082,12 +1088,15 @@ describe("all length violations are reported together", () => {
   it("returns every over-cap field in a single validation pass", () => {
     const issues = validateSummaryShape(
       baseCandidate({
-        shipped: ["a".repeat(SHIPPED_CHAR_CAP + 1), "b".repeat(SHIPPED_CHAR_CAP + 2)],
+        shipped: [
+          "a".repeat(hardCap(SHIPPED_CHAR_CAP) + 1),
+          "b".repeat(hardCap(SHIPPED_CHAR_CAP) + 2),
+        ],
         not_done: [
-          { text: "c".repeat(NOT_DONE_TEXT_CHAR_CAP + 1), reason: "deferred" },
+          { text: "c".repeat(hardCap(NOT_DONE_TEXT_CHAR_CAP) + 1), reason: "deferred" },
         ] as unknown as SummaryCandidate["not_done"],
-        watch_for: ["d".repeat(WATCH_FOR_CHAR_CAP + 1)],
-        how_verified: "e".repeat(HOW_VERIFIED_CHAR_CAP + 1),
+        watch_for: ["d".repeat(hardCap(WATCH_FOR_CHAR_CAP) + 1)],
+        how_verified: "e".repeat(hardCap(HOW_VERIFIED_CHAR_CAP) + 1),
       }),
     );
     const tooLong = issues.filter((i) => i.rule === "max_length");
