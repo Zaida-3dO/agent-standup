@@ -17,7 +17,7 @@
  *     through this script, so a typo is refused before a tag is pushed;
  *   - a human releasing the binary runs `npm run version:from-tag <tag>` and
  *     feeds the result to `npm version --no-git-tag-version` before
- *     `npm publish`. See "Releasing" in CLAUDE.md.
+ *     `npm publish`. See docs/releasing.md.
  *
  * The image side of the same tag is `docker/metadata-action`'s
  * `type=semver,pattern={{version}}` (release.yml), which extracts the same

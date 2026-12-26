@@ -5,7 +5,7 @@
  *
  * ── Why this exists ─────────────────────────────────────────────────────
  *
- * Every crew works in its own `git worktree` (see CLAUDE.md, "Don't pull the
+ * Every crew works in its own `git worktree` (see docs/merging-and-worktrees.md, "Don't pull the
  * ground out from under a running crew"). Tearing one down is nobody's job
  * on the happy path: a crew that has opened its PR has finished, and an
  * agent that has been torn down cannot clean up after itself at all. Nothing

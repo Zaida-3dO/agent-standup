@@ -361,7 +361,7 @@ jobs:
 # the token this repository has chosen not to use.
 #
 # So: tagging `v*` publishes the image and the GitHub Release, and nothing
-# else. To publish the binary, see "Releasing" in CLAUDE.md — `npm login`,
+# else. To publish the binary, see docs/releasing.md — `npm login`,
 # then `npm publish` from the tag. `scripts/version-from-tag.mjs` is what
 # turns the tag into the version, and is still used above by the `tag` job,
 # so both artefacts are versioned from one reading of one tag exactly as
