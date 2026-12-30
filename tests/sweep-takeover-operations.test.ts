@@ -19,6 +19,7 @@ import {
   prismaTransactionRunner,
 } from "@/lib/service";
 import { defaultSnapshot, resolveSettings } from "@/lib/settings";
+import { tidyBoard } from "@/lib/tidy";
 import { createTestPrismaClient } from "./helpers/test-prisma-client";
 import {
   createMigratedScratchDatabase,
@@ -659,8 +660,21 @@ describeIfDb("sweep / takeover operations — against Postgres", () => {
     const delivered = await make("delivered", { state: "merged" });
     const waiting = await make("waiting", {
       state: "paused",
-      pauseReason: "after the other one",
+      pauseReason: "after the other one is done",
       resumeCondition: `when ${delivered} lands`,
+    });
+    // A time still to come holds it, though the item it names is delivered.
+    await make("not yet", {
+      state: "blocked",
+      blockedReason: `waiting on ${delivered}`,
+      blockedOnType: "time",
+      unblockAt: new Date(Date.now() + 86_400_000),
+    });
+    // The record asks for more than the item, so a person decides.
+    await make("more to it", {
+      state: "blocked",
+      blockedReason: `waiting on ${delivered} and a sign-off from the vendor`,
+      blockedOnType: "external_process",
     });
     const container = await make("container", { state: "on_deck" });
     await make("child", { state: "merged", parentId: container, kind: "subtask", depth: 2 });
@@ -690,7 +704,10 @@ describeIfDb("sweep / takeover operations — against Postgres", () => {
     for (const report of [await run("report"), await run("apply", true)]) {
       expect(report.applied).toBe(false);
       expect(summary(report.changes)).toEqual(expected);
-      expect(summary(report.proposals)).toEqual(["half landed: landed -> merged"]);
+      expect(summary(report.proposals)).toEqual([
+        "half landed: landed -> merged",
+        "more to it: unblocked -> on_deck",
+      ]);
     }
     expect(await stateOf(abandoned)).toBe("executing");
     expect(await prisma.event.count()).toBe(0);
@@ -721,7 +738,47 @@ describeIfDb("sweep / takeover operations — against Postgres", () => {
     const closed = await prisma.event.findFirstOrThrow({ where: { itemId: landed } });
     await runtime.call("transition_item", (closed.payload as { undo: object }).undo);
     expect(await stateOf(landed)).toBe("in_review");
-    // Nothing is left to do a second time, apart from what was just put back.
-    expect(summary((await run("apply", true)).changes)).toEqual(["timed: unblocked -> on_deck"]);
+    // What was put back is only proposed from then on.
+    const again = await run("apply");
+    expect(again.changes).toEqual([]);
+    expect(summary(again.proposals)).toContain("timed: unblocked -> on_deck");
+    expect(await stateOf(timed)).toBe("blocked");
+
+    // Claimed, or moved, between being judged and being written: left alone.
+    for (const change of [
+      (itemId: string) =>
+        prisma.assignment.create({
+          data: {
+            itemId,
+            holderType: "agent",
+            holderId: "a",
+            sessionId: "late",
+            rootSessionId: "late",
+            machine: "laptop",
+            role: "builder",
+          },
+        }),
+      (id: string) => prisma.item.update({ where: { id }, data: { state: "planning" } }),
+    ]) {
+      const raced = await make("raced");
+      await released(raced);
+      const result = await prisma.$transaction((tx) =>
+        tidyBoard(
+          {
+            $executeRawUnsafe: (query, ...values) => tx.$executeRawUnsafe(query, ...values),
+            $queryRawUnsafe: async <T>(query: string, ...values: unknown[]) => {
+              if (query.includes("FOR UPDATE") && values[0] === raced) await change(raced);
+              return tx.$queryRawUnsafe<T>(query, ...values);
+            },
+          },
+          {
+            ...defaultSnapshot(),
+            values: { ...defaultSnapshot().values, "tidy.mode": "apply" },
+          },
+        ),
+      );
+      expect(result.changes).toEqual([]);
+      expect(await stateOf(raced)).not.toBe("on_deck");
+    }
   });
 });

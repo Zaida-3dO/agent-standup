@@ -12,6 +12,20 @@ const key = encodeLeaseKey({
 });
 
 const done = { shipped: ["Limit added"], not_done: [], watch_for: [] };
+const checked = { ...done, user_facing: false, how_verified: "Hit it" };
+const seen = { ...done, user_facing: true, what_to_test: [{ text: "Open it." }] };
+const dropped = { not_done: [], watch_for: [], decision: "Not worth it" };
+
+/** A completion whose summary has one slip and no other. */
+const slip = (
+  given: Record<string, unknown>,
+  read: Record<string, unknown>,
+  to = "merged",
+): [string, Record<string, unknown>, Record<string, unknown>] => [
+  "complete_item",
+  { id: "i", to, summary: given },
+  { id: "i", to, summary: read },
+];
 
 /** `[operation, input, the input the schema is handed]`; `same` = untouched. */
 const CASES: [string, Record<string, unknown>, Record<string, unknown> | "same"][] = [
@@ -34,8 +48,24 @@ const CASES: [string, Record<string, unknown>, Record<string, unknown> | "same"]
   [
     "ownership",
     { action: "release", itemId: "i", leaseKey: key, holderId: "a1", reason: "done" },
-    { action: "release", itemId: "i", sessionId: "s1" },
+    { action: "release", itemId: "i", sessionId: "s1", holderId: "a1" },
   ],
+  // Whose claim is meant is for the release to check, and a force is refused.
+  ["ownership", { action: "release", itemId: "i", sessionId: "s1", holderId: "a2" }, "same"],
+  ["ownership", { action: "release", itemId: "i", sessionId: "s1", force: true }, "same"],
+  slip({ shipped: done.shipped, user_facing: false, how_verified: "Hit it" }, checked),
+  slip({ ...checked, shipped: "Limit added" }, checked),
+  slip({ ...seen, what_to_test: "Open it." }, seen),
+  slip({ ...checked, user_facing: "false" }, checked),
+  slip(dropped, { ...dropped, shipped: [] }, "wont_do"),
+  ["create_task", { areas: "web" }, { areas: ["web"] }],
+  // Only an agent claiming under its own session id is known to be one.
+  ["claim", { itemId: "i", role: "builder", sessionId: "s1", holderId: "u" }, "same"],
+  // Names every object inherits are not words in any table.
+  ["record_artifact", { artifactKind: "constructor", body: "b" }, "same"],
+  ["claim", { itemId: "i", role: "constructor", leaseKey: "k" }, "same"],
+  ["transition_item", { id: "i", to: "constructor", fields: { constructor: 1 } }, "same"],
+  ["transition_item", { id: "i", to: "merged", constructor: 1 }, "same"],
   // A key naming another session is two answers, so it stays to be refused.
   ["release", { itemId: "i", sessionId: "s2", leaseKey: key }, "same"],
   ["record", { action: "note", itemId: "i", body: "b", findings: [] }, "same"],

@@ -402,20 +402,23 @@ async function resolveCreator(
     assignment = rows[0];
   }
 
-  let createdByType = input.createdByType ?? assignment?.holderType;
+  let createdByType = input.createdByType;
+  // An id given without a type may be a person's, whoever holds the claim.
+  if (!createdByType && input.createdById && !DECISION_KINDS.has(input.artifactKind)) {
+    const people = await ctx.db.$queryRawUnsafe<{ id: string }[]>(
+      `SELECT "id" FROM "Person" WHERE "id" = $1`,
+      input.createdById,
+    );
+    createdByType = people.length > 0 ? "person" : (assignment?.holderType ?? "agent");
+    ctx.filled?.push(`createdByType: filled "${createdByType}" from createdById`);
+  }
+  createdByType ??= assignment?.holderType;
   let createdById = input.createdById ?? assignment?.holderId;
 
   // Ordinary evidence is credited to the agent making the call. The kinds
   // that are a decision to let something through are never derived.
   if ((!createdByType || !createdById) && !DECISION_KINDS.has(input.artifactKind)) {
-    if (!createdByType && createdById) {
-      const people = await ctx.db.$queryRawUnsafe<{ id: string }[]>(
-        `SELECT "id" FROM "Person" WHERE "id" = $1`,
-        createdById,
-      );
-      createdByType = people.length > 0 ? "person" : "agent";
-      ctx.filled?.push(`createdByType: filled "${createdByType}" from createdById`);
-    } else if (createdByType !== "person") {
+    if (createdByType !== "person") {
       let agent = sessionId;
       if (!agent) {
         const live = await ctx.db.$queryRawUnsafe<{ holderId: string }[]>(

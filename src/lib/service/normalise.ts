@@ -35,6 +35,10 @@ const text = (value: unknown): string | undefined =>
 
 const bare = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]/g, "");
 
+/** A table's own entry: `constructor` and the like name nothing. */
+const entry = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined =>
+  Object.hasOwn(table, key) ? table[key] : undefined;
+
 /**
  * Rewrites `fields[key]` to the allowed value it unambiguously names: any
  * case, hyphen, underscore or space spelling of one, or a listed synonym.
@@ -49,7 +53,7 @@ function spell(
   const value = fields[key];
   if (typeof value !== "string" || allowed.includes(value)) return;
   const wanted = bare(value);
-  const match = allowed.find((candidate) => bare(candidate) === wanted) ?? synonyms[wanted];
+  const match = allowed.find((candidate) => bare(candidate) === wanted) ?? entry(synonyms, wanted);
   if (match === undefined) return;
   fields[key] = match;
   note(`${key}: read "${value}" as "${match}"`);
@@ -109,7 +113,10 @@ function create(fields: Fields, note: Note): void {
   );
   spell(fields, "priority", ["P0", "P1", "P2", "P3"], note);
 
-  if (typeof fields.areas === "string") fields.areas = [fields.areas];
+  if (typeof fields.areas === "string") {
+    fields.areas = [fields.areas];
+    note("areas: read as a list");
+  }
   // Both spellings of the area are fine when they agree: `area` is the primary.
   const { area, areas } = fields;
   if (typeof area === "string" && Array.isArray(areas) && areas.includes(area)) {
@@ -211,7 +218,7 @@ function artifactRecord(fields: Fields, note: Note): void {
   rename(fields, "actorId", "createdById", note);
   spell(fields, "createdByType", ["person", "agent"], note, WHO);
 
-  const status = STATUS_KINDS[String(fields.artifactKind)];
+  const status = entry(STATUS_KINDS, String(fields.artifactKind));
   if (status) {
     spell(fields, "body", status[0], note, status[1]);
     drop(fields, ["headline"], note, "not used: this kind's body is a status");
@@ -266,7 +273,12 @@ function claim(fields: Fields, caller: Caller, note: Note): void {
 
   fillSession(fields, caller, note);
   if (!present(fields.sessionId)) return;
-  if (fields.holderType === undefined) {
+  // A holder id that is not the session's may be a person's, so its type is
+  // the caller's to say.
+  if (
+    fields.holderType === undefined &&
+    (fields.holderId === undefined || fields.holderId === fields.sessionId)
+  ) {
     fields.holderType = "agent";
     note('holderType: filled "agent"');
   }
@@ -276,12 +288,13 @@ function claim(fields: Fields, caller: Caller, note: Note): void {
   }
 }
 
-/** Everything a release is commonly sent that it has no use for. */
+/**
+ * Everything a release is commonly sent that it has no use for. `holderType`
+ * and `holderId` are not here: they say whose claim is meant, so the release
+ * checks them against the claim it is about to give up.
+ */
 const RELEASE_UNUSED = [
   "reason",
-  "force",
-  "holderType",
-  "holderId",
   "role",
   "roleCustom",
   "rootSessionId",
@@ -312,6 +325,9 @@ function release(fields: Fields, caller: Caller, note: Note): void {
   }
   fillSession(fields, caller, note);
   drop(fields, RELEASE_UNUSED, note);
+  spell(fields, "holderType", ["person", "agent"], note, WHO);
+  // `force: true` asks to end a claim over its holder, which no release does.
+  if (fields.force === false) drop(fields, ["force"], note);
 }
 
 function ownership(fields: Fields, caller: Caller, note: Note): void {
@@ -346,7 +362,7 @@ function transitionFields(fields: Fields, note: Note): void {
   if (!isObject(fields.fields)) return;
   const inner: Fields = { ...fields.fields };
   for (const key of Object.keys(inner)) {
-    const known = TRANSITION_KEYS[bare(key)];
+    const known = entry(TRANSITION_KEYS, bare(key));
     if (known !== undefined && known !== key) rename(inner, key, known, note);
   }
   for (const key of NOT_MOVE_FIELDS) {
@@ -371,7 +387,7 @@ function transition(fields: Fields, note: Note): void {
   move(fields, note);
   // A transition field sent beside `fields` rather than inside it.
   for (const key of Object.keys(fields)) {
-    const known = TRANSITION_KEYS[bare(key)];
+    const known = entry(TRANSITION_KEYS, bare(key));
     if (known === undefined) continue;
     const inner = isObject(fields.fields) ? fields.fields : {};
     if (inner[known] !== undefined) continue;
@@ -430,21 +446,30 @@ function summary(given: Fields, to: unknown, note: Note): Fields {
     if (known !== undefined && known !== key) rename(s, key, known, note);
   }
   for (const key of ["shipped", "watch_for", "what_to_test", "not_done"]) {
-    if (typeof s[key] === "string") s[key] = [s[key]];
+    if (typeof s[key] !== "string") continue;
+    s[key] = [s[key]];
+    note(`summary.${key}: read as a list`);
   }
-  if (Array.isArray(s.what_to_test)) {
+  if (Array.isArray(s.what_to_test) && s.what_to_test.some((e) => typeof e === "string")) {
     s.what_to_test = s.what_to_test.map((e) => (typeof e === "string" ? { text: e } : e));
+    note("summary.what_to_test: read each line as an entry");
   }
-  if (Array.isArray(s.watch_for)) {
-    s.watch_for = s.watch_for.map((e) => (isObject(e) && typeof e.text === "string" ? e.text : e));
+  const wrapped = (e: unknown): e is { text: string } => isObject(e) && typeof e.text === "string";
+  if (Array.isArray(s.watch_for) && s.watch_for.some(wrapped)) {
+    s.watch_for = s.watch_for.map((e) => (wrapped(e) ? e.text : e));
+    note("summary.watch_for: read as plain lines");
   }
-  if (s.user_facing === "true" || s.user_facing === "false")
+  if (s.user_facing === "true" || s.user_facing === "false") {
+    note(`summary.user_facing: read "${s.user_facing}" as ${s.user_facing}`);
     s.user_facing = s.user_facing === "true";
-  s.not_done ??= [];
-  s.watch_for ??= [];
+  }
 
   const delivery = to === "merged" || to === "research_done";
-  if (!delivery) s.shipped ??= [];
+  for (const key of ["not_done", "watch_for", ...(delivery ? [] : ["shipped"])]) {
+    if (s[key] !== undefined && s[key] !== null) continue;
+    s[key] = [];
+    note(`summary.${key}: filled empty`);
+  }
   if (delivery && present(s.decision) && Array.isArray(s.shipped) && s.shipped.length > 0) {
     drop(s, ["decision"], note, "not used: it is only for wont_do and cancelled");
   }
@@ -500,7 +525,9 @@ function complete(fields: Fields, note: Note): void {
 
 // ── Dispatch ─────────────────────────────────────────────────────────────
 
-const RULES: Readonly<Record<string, (fields: Fields, caller: Caller, note: Note) => void>> = {
+type Rule = (fields: Fields, caller: Caller, note: Note) => void;
+
+const RULES: Readonly<Record<string, Rule>> = {
   create_work: (fields, _caller, note) => {
     create(fields, note);
     createWork(fields, note);
@@ -522,10 +549,10 @@ const RULES: Readonly<Record<string, (fields: Fields, caller: Caller, note: Note
 
 export function normaliseInput(operation: string, raw: unknown, caller: Caller): Normalised {
   const filled: string[] = [];
-  const rule = RULES[operation];
+  const rule = entry(RULES, operation);
   if (rule === undefined || !isObject(raw)) return { input: raw, filled };
 
   const fields: Fields = { ...raw };
   rule(fields, caller, (line) => filled.push(line));
-  return { input: filled.length > 0 ? fields : raw, filled };
+  return { input: fields, filled };
 }

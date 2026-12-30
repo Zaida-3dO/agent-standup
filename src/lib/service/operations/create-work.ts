@@ -199,14 +199,12 @@ export const createWork = defineOperation({
     // project parent reach the caller unedited.
     const { type, projectId, taskId, ...common } = input;
 
-    // `parseDelegateInput`, not a bare `.parse()`. The delegate schemas
-    // carry two cross-field rules this operation's own schema cannot state
-    // — exactly one of `area`/`areas`, and `originPersonId` when
-    // `originType` is `person` — so they are first applied here, below the
-    // runtime's parse. A bare `.parse()` throws a `ZodError`, which is not a
-    // `ServiceError` and so reaches the caller as `internal` with an empty
-    // `fields`: a mistake they could have fixed, reported as a server fault
-    // and reading as transient. See `shape-refusal.ts` for the full account.
+    // `parseDelegateInput`, not a bare `.parse()`. The delegate schemas are
+    // first applied here, below the runtime's parse, and a bare `.parse()`
+    // throws a `ZodError`, which is not a `ServiceError` and so reaches the
+    // caller as `internal` with an empty `fields`: a mistake they could have
+    // fixed, reported as a server fault and reading as transient. See
+    // `shape-refusal.ts` for the full account.
     switch (type) {
       case "project":
         return createProject.handler(

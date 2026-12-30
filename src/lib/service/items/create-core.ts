@@ -165,6 +165,18 @@ export const commonCreateShape = {
 } as const;
 
 /**
+ * The conditional requirements, for `describe_tool`: the fields the schema
+ * calls optional that some calls cannot do without.
+ */
+export const COMMON_CREATE_CONDITIONALLY_REQUIRED: Readonly<Record<string, string>> = Object.freeze(
+  {
+    area: "required (or areas) on a project; a task or subtask inherits its parent's",
+    originPersonId:
+      "required when originType is person and neither the session nor a parent names one",
+  },
+);
+
+/**
  * The rules every create enforces that its schema cannot state — what
  * `describe_tool` hands a caller (MILESTONES.md #111).
  *
@@ -181,25 +193,14 @@ export const commonCreateShape = {
  * entry are the paths the corresponding refusal carries, so a caller that
  * has been refused can match the rule to the rejection without reading prose.
  */
-/**
- * The conditional requirements, for `describe_tool`: the fields the schema
- * calls optional that some calls cannot do without.
- */
-export const COMMON_CREATE_CONDITIONALLY_REQUIRED: Readonly<Record<string, string>> = Object.freeze(
-  {
-    area: "required (or areas) on a project; a task or subtask inherits its parent's",
-    originPersonId:
-      "required when originType is person and neither the session nor a parent names one",
-  },
-);
-
 export const COMMON_CREATE_RULES = [
   {
     fields: ["originType", "originPersonId", "driveMode"],
     rule:
       "Omit the origin unless it differs: it comes from the calling session's declared " +
       "`personId`, else from the parent item, else it is `auto`. An explicit value always wins. " +
-      "`originPersonId` must name an existing person (an id or an exact display name).",
+      "`originPersonId` must name an existing person (an id or an exact display name), and is " +
+      "needed when `originType` is `person` and neither the session nor a parent names one.",
   },
   {
     fields: ["area", "areas"],
@@ -452,8 +453,8 @@ interface ParentDefaults {
   readonly originType: "person" | "source" | "auto";
   readonly repo: string | null;
   readonly areas: readonly string[];
-  /** The person ids named on the parent and its ancestors. */
-  readonly people: readonly string[];
+  /** The person named on the parent, or on its nearest ancestor that names one. */
+  readonly person: string | undefined;
 }
 
 async function readParentDefaults(
@@ -489,7 +490,7 @@ async function readParentDefaults(
     originType: parent.originType,
     repo: parent.repo,
     areas: [parent.area, ...extra.map((row) => row.areaId)],
-    people: [...new Set(rows.flatMap((row) => (row.originPersonId ? [row.originPersonId] : [])))],
+    person: rows.find((row) => row.originPersonId !== null)?.originPersonId ?? undefined,
   };
 }
 
@@ -540,9 +541,9 @@ async function resolvePerson(ctx: ServiceContext, named: string): Promise<string
 
 /**
  * The origin a create records: what the call says, then the session's
- * declaration, then the parent's, then `auto`. A person origin takes the one
- * person the session or the parent chain names, and is refused when there is
- * none or more than one.
+ * declaration, then the parent's, then `auto`. A person origin takes the
+ * session's person, else the nearest one up the parent chain, and is refused
+ * when neither names one.
  */
 async function resolveOrigin(
   ctx: ServiceContext,
@@ -560,14 +561,14 @@ async function resolveOrigin(
   if (originType !== "person") return { ...declared, originType };
 
   let person = declared.originPersonId;
-  if (person === undefined && parent?.people.length === 1) {
-    person = parent.people[0];
+  if (person === undefined && parent?.person !== undefined) {
+    person = parent.person;
     ctx.filled?.push("originPersonId: filled from the parent");
   }
   if (person === undefined) {
     throw new InvalidInputError(
       "originPersonId is required when originType is person — neither this session's " +
-        "registration nor a parent item names exactly one.",
+        "registration nor a parent item names one.",
       { fields: ["originPersonId"] },
     );
   }

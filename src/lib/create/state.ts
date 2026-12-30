@@ -75,9 +75,8 @@ export function blockingIssues(draft: QuickCreateDraft): BlockingIssue[] {
       message: "A title is required.",
     });
   }
-  // `commonCreateShape` requires exactly one of `area` or `areas`, so an
-  // item with neither is refused. The dialog only ever sends `area`, so the
-  // XOR reduces to "this one is present".
+  // A project has nothing to inherit an area from, and the dialog asks for
+  // one on every kind so that what is picked on screen is what is stored.
   if (draft.area.trim() === "") {
     issues.push({
       field: "area",
@@ -194,14 +193,12 @@ export function titlePreview(title: string): TitlePreview {
 /**
  * The JSON body for `draft`, exactly as the operation's schema wants it.
  *
- * This is where the three undocumented requirements are paid, each on
- * purpose:
+ * What it sends, and why:
  *
- *  * **`originType: "auto"`** — required in practice though `.optional()` in
- *    the schema. `"auto"` and not `"person"`, because `"person"` additionally
- *    requires an `originPersonId` and the browser has no session declaring
- *    one; sending `"person"` without it is a refusal. `"auto"` is honest
- *    about what happened: a person pressed a button in a tool, and no
+ *  * **`originType: "auto"`** — sent so a child does not take its parent's
+ *    origin. `"auto"` and not `"person"`, because a person origin needs a
+ *    person named and the browser has no session declaring one. `"auto"` is
+ *    honest about what happened: a person pressed a button in a tool, and no
  *    identity was established.
  *  * **`body: ""`** — `body` is `z.string()` with no `.optional()`, so
  *    omitting it is `invalid_input`. A three-field dialog has no body to
@@ -211,8 +208,7 @@ export function titlePreview(title: string): TitlePreview {
  *    the schemas are `.strict()` and refuse an unrecognised key rather than
  *    ignoring it.
  *
- * `area` and never `areas`: exactly one of the two is required and supplying
- * both is refused rather than resolved by precedence.
+ * `area` and never `areas`: the dialog picks one.
  */
 export function createRequestBody(draft: QuickCreateDraft): Record<string, unknown> {
   const spec = CREATE_KINDS[draft.kind];
@@ -223,7 +219,7 @@ export function createRequestBody(draft: QuickCreateDraft): Record<string, unkno
     body: "",
     area: draft.area.trim(),
     priority: draft.priority,
-    // Enforced in the handler, invisible in the schema. See the header.
+    // See the header.
     originType: "auto",
   };
 

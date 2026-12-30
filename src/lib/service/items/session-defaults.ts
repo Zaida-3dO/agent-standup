@@ -45,10 +45,9 @@
 // The reverse is deliberately not done. A session with no declared person
 // does **not** get `originType: "auto"` — a caller creating an item on
 // somebody's behalf from an autonomous session is ordinary, and defaulting
-// the field would quietly relabel that work as machine-originated. So
-// `originType` stays required unless a person declaration answers it, and
-// the refusal a caller gets for omitting it is unchanged in every other
-// case.
+// the field would quietly relabel that work as machine-originated. So an
+// origin this resolution cannot answer is left open here, and `insertItem`
+// takes it from the parent item, else records `auto`.
 import type { ServiceContext } from "../context";
 
 /** What a session declared at registration, as far as a creation call cares. */

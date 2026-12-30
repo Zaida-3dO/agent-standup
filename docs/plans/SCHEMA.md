@@ -43,7 +43,7 @@ One table for projects, tasks and subtasks. **Hierarchy is a parent pointer**, n
 | `custom_fields` | `jsonb` null | Arbitrary key/value bag, **opaque to the core** — never validated, indexed or reasoned about. The escape hatch that stops a missing field forcing a fork. Migration seeds `legacy_id` here, which is why `id` can be opaque. |
 | `created_at` | `timestamptz` | Set once. |
 | `updated_at` | `timestamptz` | Bumped by **every** mutation, in the same transaction that appends the corresponding `events` row — so the two can never drift. Stored rather than computed from `max(events.ts)`: it's an index for "changed since I looked" and board sorting, and a subquery per row on every board render is the wrong trade. |
-| `completed_at` | `timestamptz` null | Set on entry to a `completed` state. |
+| `completed_at` | `timestamptz` null | Set on entry to a `completed` state, cleared on leaving it. |
 | `archived_at` | `timestamptz` null | Set by `delete_item` (§1.4). **Not a state**, and deliberately outside the state machine: a state is a fact about the work, and this is a fact about the row. Non-null means no ordinary read serves it. |
 | `archived_reason` | `text` null | Required by the operation that sets `archived_at`, so "why is this row invisible" is answerable from the row rather than only from history. |
 | `superseded_by` | `text` null → `items.id` | The item this one was removed in favour of — most often the surviving half of a duplicate. A pointer, so a reader arriving by a stale link can be sent somewhere live. |

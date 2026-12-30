@@ -257,6 +257,25 @@ describeIfDb("session-declared defaults on the real creation path", () => {
     expect(task.filled).toContain("areas: filled web, infra from the parent");
   });
 
+  it("takes the nearest person named up the parent chain", async () => {
+    await prisma.person.create({ data: { id: "person-near", displayName: "Person Near" } });
+    const project = await callAs<Created>(undefined, "create_project", {
+      ...base("One person's project"),
+      originType: "person",
+      originPersonId: "person-a",
+    });
+    const task = await callAs<Created>(undefined, "create_task", {
+      ...base("Another person's task"),
+      projectId: project.id,
+      originPersonId: "person-near",
+    });
+    const subtask = await callAs<Created>(undefined, "create_subtask", {
+      ...base("Says nobody"),
+      taskId: task.id,
+    });
+    expect(subtask.originPersonId).toBe("person-near");
+  });
+
   // Fails if `driveMode` is given a schema `.default("autonomous")` again:
   // the default would resolve before the declaration and silently outrank a
   // session that declared `supervised`.

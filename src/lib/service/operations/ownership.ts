@@ -227,7 +227,7 @@ export const ownership = defineOperation({
   name: "ownership",
   kind: "write",
   summary:
-    "Changes who holds an item — say which way with action. claim takes it, in a role, for a holder. release gives up YOUR OWN row and cannot end anybody else's. takeover displaces the current holder, naming both the session being displaced and the one taking over, and does not stop the displaced session — so it needs a reason when that holder may still be alive. An agent claim needs only itemId, role and sessionId (or leaseKey); a release needs only itemId and sessionId or leaseKey, and ignores the rest.",
+    "Changes who holds an item — say which way with action. claim takes it, in a role, for a holder. release gives up YOUR OWN row and cannot end anybody else's. takeover displaces the current holder, naming both the session being displaced and the one taking over, and does not stop the displaced session — so it needs a reason when that holder may still be alive. An agent claim needs only itemId, role and sessionId (or leaseKey); a release needs only itemId and sessionId or leaseKey; a holderType or holderId sent with it must match your own claim.",
   contract: {
     rules: [
       {
@@ -290,7 +290,12 @@ export const ownership = defineOperation({
           parseDelegateInput(
             release.name,
             release.input,
-            { itemId: input.itemId, sessionId: input.sessionId },
+            {
+              itemId: input.itemId,
+              sessionId: input.sessionId,
+              ...(input.holderType === undefined ? {} : { holderType: input.holderType }),
+              ...(input.holderId === undefined ? {} : { holderId: input.holderId }),
+            },
             ctx.caller.transport,
           ),
         );

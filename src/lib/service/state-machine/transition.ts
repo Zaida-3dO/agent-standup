@@ -444,7 +444,7 @@ export async function applyTransition(
        "unblockAt" = CASE WHEN $2 THEN NULL WHEN $6 THEN $10::timestamptz ELSE "unblockAt" END,
        "pauseReason" = CASE WHEN $3 THEN NULL WHEN $11 THEN $12 ELSE "pauseReason" END,
        "resumeCondition" = CASE WHEN $3 THEN NULL WHEN $11 THEN $13 ELSE "resumeCondition" END,
-       "completedAt" = CASE WHEN $4 THEN now() ELSE "completedAt" END,
+       "completedAt" = CASE WHEN $4 THEN now() ELSE NULL END,
        "updatedAt" = now()
      WHERE "id" = $5`,
     to,

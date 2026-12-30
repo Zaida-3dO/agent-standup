@@ -404,6 +404,23 @@ describeIfDb("record, against Postgres", () => {
       const plan = await call({ artifactKind: "plan", sessionId: "session-plain" });
       expect(plan.filled).toContain("createdBy: filled agent session-plain");
 
+      // A person's id without a type is a person, though an agent holds the item.
+      await registerSessions(prisma, ["session-holding"]);
+      await runtime.call("claim", {
+        itemId: item.id,
+        role: "builder",
+        holderType: "agent",
+        holderId: "builder-a",
+        sessionId: "session-holding",
+      });
+      await prisma.person.create({ data: { id: "user-a", displayName: "User A" } });
+      const theirs = await call({
+        artifactKind: "plan",
+        sessionId: "session-holding",
+        createdById: "user-a",
+      });
+      expect(theirs.filled).toContain('createdByType: filled "person" from createdById');
+
       // A field that carries meaning is still refused rather than dropped.
       const refusal = await refusalFrom(call({ action: "note", body: "x", verdict: "lgtm" }));
       expect(refusal.code).toBe("invalid_input");

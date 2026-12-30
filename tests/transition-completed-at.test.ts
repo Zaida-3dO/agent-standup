@@ -147,18 +147,10 @@ describeIfDb("completedAt follows the shared terminal-state list", () => {
     expect([...terminal].sort()).toEqual([...TERMINAL_STATES].sort());
   });
 
-  it("clears nothing on re-entry — a terminal item transitioned again keeps a stamp", async () => {
+  it("clears completedAt when an item leaves a completed state", async () => {
+    // A reopened item is not finished, and a stamp left behind would say it is.
     const itemId = await createTask();
-    const first = await moveTo(itemId, "merged");
-    expect(first).not.toBeNull();
-
-    // `completedAt` uses `CASE WHEN ... THEN now() ELSE "completedAt" END`,
-    // so a later non-terminal move must leave the existing value alone rather
-    // than nulling it. An item reopened out of `merged` has still genuinely
-    // been completed once, and these states are a read-filter convention
-    // rather than a one-way door in the state machine.
-    const afterReopen = await moveTo(itemId, "executing");
-    expect(afterReopen).not.toBeNull();
-    expect(afterReopen?.getTime()).toBe(first?.getTime());
+    expect(await moveTo(itemId, "merged")).not.toBeNull();
+    expect(await moveTo(itemId, "executing")).toBeNull();
   });
 });

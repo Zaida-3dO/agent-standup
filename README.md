@@ -441,10 +441,11 @@ needs a push, because nobody is reading by definition.
 
 #### Board tidying
 
-The same sweep tidies the board by fixed rules: blocked items whose unblock time has passed or whose
-named blocking item was delivered go back to on deck; work whose pull requests are all merged, or a
-container whose children are all closed, is finished; and work whose claim ended and then went quiet
-goes back to on deck. Anything with doubt in it is only proposed.
+The same sweep tidies the board by fixed rules: blocked items whose unblock time has passed, or whose
+record names nothing but one blocking item that has since been delivered, go back to on deck; work whose
+pull requests are all merged, or a container whose children are all closed, is finished; and work whose
+claim ended and then went quiet goes back to on deck. Anything with doubt in it is only proposed, and so
+is an item that is open again after the same rule already moved it.
 
 It reports and writes nothing until the `tidy.mode` setting is `apply`. Read the list first with
 `standup sweep --dry-run` (`tidy.changes` and `tidy.proposals`). `tidy.idle_after_seconds` sets how
