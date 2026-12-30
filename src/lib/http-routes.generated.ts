@@ -99,4 +99,5 @@ export const HTTP_ROUTES: readonly HttpRoute[] = [
   { path: "/api/tasks", methods: ["POST"] },
   { path: "/api/tool-calls", methods: ["POST"] },
   { path: "/api/ui/{path...}", methods: ["GET", "POST", "PUT", "PATCH", "DELETE"] },
+  { path: "/api/usage", methods: ["POST"] },
 ] as const;

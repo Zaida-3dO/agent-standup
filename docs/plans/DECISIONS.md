@@ -1406,6 +1406,17 @@ dispatch ergonomic. It has shipped and works, and reversing it would cost more t
 
 ---
 
+## 21. Plan usage from an app, and surplus (2026-12-30)
+
+An app that can see its own plan usage reports it to `POST /usage`, with each window's reset time where it knows it. The
+server does not enforce the `stop` band on sessions such an app runs, because the app already holds and resumes work at
+plan limits itself.
+
+`surplus` is a flag beside the band, not a fifth band, so it cannot weaken `wind_down` or `stop`. It has no default
+thresholds: a window that configures none never reports it.
+
+---
+
 ## 14. Still open
 
 1. **Exact band numbers** beyond the starting values above.

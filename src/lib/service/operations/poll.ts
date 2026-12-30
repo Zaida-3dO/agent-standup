@@ -38,9 +38,8 @@ import type { ServiceContext } from "../context";
 import { resolveMachine } from "../machine-identity";
 import { effectiveSourceGlobs, readMachineSourceGlobs } from "@/lib/settings/overrides";
 import { promoteUsage } from "@/lib/budget/promote";
-import { resolveReading } from "@/lib/budget/reading";
-import { decideBand, type BandDecision } from "@/lib/budget/bands";
-import { effectiveBudgetWindows } from "@/lib/settings/overrides";
+import type { BandDecision } from "@/lib/budget/bands";
+import { bandsForMachine } from "@/lib/budget/account-bands";
 
 /**
  * A usage figure as a machine reports it.
@@ -50,7 +49,7 @@ import { effectiveBudgetWindows } from "@/lib/settings/overrides";
  * error (a token count where a percentage was meant) and is refused rather
  * than stored as a number every band comparison would then read as `stop`.
  */
-const usageFigure = z.number().finite().min(0).max(1000);
+export const usageFigure = z.number().finite().min(0).max(1000);
 
 const inputSchema = z
   .object({
@@ -142,10 +141,9 @@ export const poll = defineOperation({
       {
         fields: ["elapsedHours"],
         rule:
-          "A window with no elapsed figure is not evaluated, because where a vendor's window " +
-          "starts is that vendor's billing calendar rather than something this build derives. " +
-          "Its account is reported unbanded with a reason, never defaulted to the start of " +
-          "the window.",
+          "Where a window starts is the vendor's billing calendar, so it is never guessed: a " +
+          "window with no elapsed figure here and no future reset time from report_usage is not " +
+          "evaluated, rather than defaulted to its start.",
       },
     ],
     example: {
@@ -205,78 +203,3 @@ export const poll = defineOperation({
     };
   },
 });
-
-/**
- * The band governing each account this machine can dispatch against.
- *
- * Read after the promotion above, deliberately: the poll that carries a
- * reading is banded against that reading rather than against the previous
- * one, which is what makes a poller's answer current on the same round trip
- * that reported it.
- *
- * The two per-entity overrides §17.7 permits both apply here, and both are
- * resolved through the shared helpers rather than re-implemented — an
- * account's `budget_windows` through `effectiveBudgetWindows`, a machine's
- * `source_globs` through `effectiveSourceGlobs` in the handler above. A
- * stored override that fails validation falls back to the global value and
- * does not fail the poll, matching §17.3's rule for a setting whose schema
- * has tightened.
- */
-async function bandsForMachine(
-  ctx: ServiceContext,
-  machine: string,
-  elapsedHours: Readonly<Record<string, number>>,
-): Promise<Record<string, BandDecision>> {
-  const rows = await ctx.db.$queryRawUnsafe<
-    {
-      id: string;
-      usage5h: unknown;
-      usageWeekly: unknown;
-      usageAt: Date | string | null;
-      budgetWindows: unknown;
-    }[]
-  >(
-    `SELECT a."id",
-            a."usage5h",
-            a."usageWeekly",
-            a."usageAt",
-            a."budget_windows" AS "budgetWindows"
-       FROM "Account" a
-       JOIN "MachineAccount" ma ON ma."accountId" = a."id"
-      WHERE ma."machineName" = $1
-      ORDER BY a."id" ASC`,
-    machine,
-  );
-
-  const staleAfter = ctx.settings.values["budget.reading_stale_after_seconds"];
-  const budgetEnabled = ctx.settings.values["budget.enabled"];
-  const now = new Date();
-
-  const bands: Record<string, BandDecision> = {};
-  for (const row of rows) {
-    // Both figures are resolved, and each window bands against the one it
-    // declares it reads. Resolving only the short reading is what made an
-    // enabled weekly window structurally incapable of enforcing: the figure
-    // it needed was stored, promoted and carried, but never selected here.
-    //
-    // They share `usageAt` because that is the schema's shape — one
-    // timestamp for the snapshot both figures arrived in — so a machine that
-    // has gone quiet ages both readings together, which is correct: neither
-    // number is current if the reporter has stopped.
-    const readings = {
-      usage5h: resolveReading(
-        { value: row.usage5h as string | number | null, takenAt: row.usageAt },
-        now,
-        staleAfter,
-      ),
-      usageWeekly: resolveReading(
-        { value: row.usageWeekly as string | number | null, takenAt: row.usageAt },
-        now,
-        staleAfter,
-      ),
-    };
-    const { windows } = effectiveBudgetWindows(row.budgetWindows, ctx.settings);
-    bands[row.id] = decideBand({ windows, readings, elapsedHours }, budgetEnabled);
-  }
-  return bands;
-}

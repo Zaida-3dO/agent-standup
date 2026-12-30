@@ -664,3 +664,66 @@ describe("decideBand — a missing reading is never permissive", () => {
     expect(decision.verdicts).toHaveLength(1);
   });
 });
+
+describe("decideBand — surplus, allowance about to expire unused", () => {
+  // Surplus within the last hour of a 5h window while under 40% spent.
+  const surplus = { withinHoursOfReset: 1, usageBelow: 40 };
+  const withSurplus: BudgetWindow = { ...constantWindow(50, 80, 95), surplus };
+
+  const base = {
+    windows: { fiveHour: withSurplus } as BudgetWindows,
+    usage: 10,
+    elapsed: 4.5,
+  };
+  function decide(change: Partial<typeof base> & { reading?: UsageReading; noSurplus?: true }) {
+    const { windows, usage, elapsed, reading, noSurplus } = { ...base, ...change };
+    const elapsedHours = Object.fromEntries(Object.keys(windows).map((name) => [name, elapsed]));
+    return decideBand(
+      {
+        windows,
+        readings: { usage5h: reading ?? fresh(usage) },
+        elapsedHours,
+        ...(noSurplus ? { noSurplus: new Set(["usage5h" as const]) } : {}),
+      },
+      true,
+    );
+  }
+  const surplusOf = (decision: ReturnType<typeof decide>) =>
+    decision.status === "banded" ? decision.surplus : undefined;
+
+  it("is reported with the window and the time left, without changing the band", () => {
+    const decision = decide({});
+    expect(surplusOf(decision)).toEqual({ window: "fiveHour", usage: 10, remainingHours: 0.5 });
+    expect(decision).toMatchObject({ status: "banded", band: "free" });
+  });
+
+  const stale: UsageReading = { ...fresh(10), status: "stale" } as UsageReading;
+  it.each<[string, Parameters<typeof decide>[0]]>([
+    ["nothing is configured", { windows: { fiveHour: constantWindow(50, 80, 95) } }],
+    ["the reset is not close yet", { elapsed: 3.9 }],
+    ["the window has already run out", { elapsed: 5 }],
+    ["usage is not below the line", { usage: 40 }],
+    ["the reading is stale", { reading: stale }],
+    ["the reading is missing", { reading: { status: "absent", reason: "never-reported" } }],
+    ["the figure is not trusted for it", { noSurplus: true }],
+    [
+      "another window says wind down",
+      { windows: { fiveHour: withSurplus, other: constantWindow(1, 5, 95) } },
+    ],
+    [
+      "another window says stop",
+      { windows: { fiveHour: withSurplus, other: constantWindow(1, 2, 3) } },
+    ],
+    [
+      "another window could not be read",
+      {
+        windows: {
+          fiveHour: withSurplus,
+          weekly: { ...constantWindow(50, 80, 95), reads: "usageWeekly" },
+        },
+      },
+    ],
+  ])("is not reported when %s", (_why, change) => {
+    expect(surplusOf(decide(change))).toBeUndefined();
+  });
+});

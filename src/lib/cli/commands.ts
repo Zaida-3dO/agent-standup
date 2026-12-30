@@ -24,6 +24,7 @@ import { ARTIFACT_COMMANDS } from "./commands-artifacts"; // row #98 — artifac
 import { LOOP_COMMANDS } from "./commands-loops"; // row #100 - open-loop writes
 import { SESSION_COMMANDS } from "./commands-sessions";
 import { CREW_COMMANDS } from "./commands-crew"; // MILESTONES #64 — `standup crew wait`
+import { USAGE_COMMANDS } from "./commands-usage";
 import { SCORING_COMMANDS } from "./commands-scoring"; // the `score` noun — run and intervention scoring
 import { INTERVENTION_COMMANDS } from "./commands-interventions"; // row #128 — the `intervention` noun
 
@@ -577,6 +578,7 @@ export const COMMANDS: readonly CommandSpec[] = Object.freeze([
   // serves it — §18 keeps it off MCP because only a shell call can be
   // backgrounded, which makes this entry the feature's sole agent-facing door.
   ...CREW_COMMANDS,
+  ...USAGE_COMMANDS,
   ...SCORING_COMMANDS, // the `score` noun — run and intervention scoring
   ...INTERVENTION_COMMANDS, // row #128 — the `intervention` noun
 ]);

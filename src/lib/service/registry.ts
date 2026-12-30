@@ -286,6 +286,7 @@ import { recordToolCalls } from "./operations/record-tool-calls";
 // here, which is what keeps the machine side a poller rather than a
 // scheduler.
 import { poll } from "./operations/poll";
+import { reportUsage } from "./operations/report-usage";
 // Session shape (MILESTONES.md #54): the read side of the same rows — how a
 // session's recent work is going, as opposed to what it cost.
 import { getSessionShape } from "./operations/get-session-shape";
@@ -425,6 +426,7 @@ export const OPERATION_REGISTRY = {
   [killGuard.name]: killGuard,
   [recordToolCalls.name]: recordToolCalls,
   [poll.name]: poll,
+  [reportUsage.name]: reportUsage,
   [getSessionShape.name]: getSessionShape,
   [getCosts.name]: getCosts,
   [getSessionDetail.name]: getSessionDetail,

@@ -239,6 +239,9 @@ describe("windowFromDraft", () => {
     const weekly: BudgetWindow = { ...aWindow(), lengthHours: 168, reads: "usageWeekly" };
     expect(windowFromDraft(windowToDraft(weekly))).toEqual(weekly);
     expect(windowFromDraft(windowToDraft(weekly))?.reads).toBe("usageWeekly");
+
+    const surplus = { withinHoursOfReset: 1, usageBelow: 40 };
+    expect(windowFromDraft(windowToDraft({ ...weekly, surplus }))?.surplus).toEqual(surplus);
   });
 
   it("leaves a window that declares no reading without one", () => {

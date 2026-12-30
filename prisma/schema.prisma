@@ -1085,6 +1085,12 @@ model Account {
   usage5h       Decimal?
   usageWeekly   Decimal?
   usageAt       DateTime?        @db.Timestamptz(3)
+  // When each figure was itself taken (`usageAt` moves when either does), and
+  // when its window resets, where a reporter said.
+  usage5hAt           DateTime? @db.Timestamptz(3)
+  usageWeeklyAt       DateTime? @db.Timestamptz(3)
+  usage5hResetsAt     DateTime? @db.Timestamptz(3)
+  usageWeeklyResetsAt DateTime? @db.Timestamptz(3)
   // Per-entity override of the `budget.windows` setting (SCHEMA.md §17.7).
   // Null means "no override" — this account uses the global value. Bands
   // key off the account and planType makes them mean different things, so

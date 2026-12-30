@@ -939,6 +939,22 @@ export const ADAPTER_WAIVERS: readonly AdapterWaiver[] = Object.freeze([
   },
   {
     adapter: "mcp_http",
+    operation: "report_usage",
+    reason:
+      "Its caller is an app that reads its own plan usage and reports it on a timer, not a " +
+      "reasoning agent: a session has no figure to report, and every tool costs the per-session " +
+      "tool-list budget whether or not it is called. It runs no state transition, so no " +
+      "registered guard can reject it and §22's bound on waivers is satisfied. Reach it over " +
+      "HTTP or the command line.",
+  },
+  {
+    adapter: "mcp_stdio",
+    operation: "report_usage",
+    reason:
+      "Same as mcp_http — one MCP surface, two transports, and the per-session tool-list cost is identical on both.",
+  },
+  {
+    adapter: "mcp_http",
     operation: "service_info",
     reason:
       "Most of what it returns is a catalogue of every operation, which every MCP client is " +
