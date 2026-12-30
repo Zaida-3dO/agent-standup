@@ -266,6 +266,8 @@ class ValueReader {
     while (i < limit) {
       const char = text[i]!;
       if (/\s/.test(char)) break;
+      // The end of a string inside this one: `'\\''TOKEN=value'\\''`.
+      if (char === outer?.quote && spliceAt(text, i) !== "") break;
       if (char === ";" || char === "|" || char === "&") {
         // Inside quotes these are ordinary characters until a new command
         // plainly starts.
@@ -370,7 +372,7 @@ function findNamed(reader: ValueReader, data: readonly Range[], found: Range[]):
           const header =
             /^(?:(?:proxy-)?authorization|cookie|x-)/i.test(text.slice(wordStart, nameEnd)) ||
             HEADER_FLAG.test(text.slice(Math.max(0, outer.open - 20), outer.open));
-          if (header) end = outer.close;
+          if (header || (name.password && /[_-]$/.test(before))) end = outer.close;
         } else if (
           !reader.runsItsText(outer) &&
           !NEXT_COMMAND.test(text.slice(value.end, Math.min(outer.close, value.end + MAX_VALUE)))
@@ -615,6 +617,8 @@ function readsPassword(command: Command): boolean {
     if (tool !== "sudo") continue;
     for (let j = i + 1; j < words.length && words[j]!.text.startsWith("-"); j += 1) {
       if (/^-[A-Za-z]*S|^--stdin$/.test(words[j]!.text)) return true;
+      // `-u bob`, `-p ''`: the flag's own argument.
+      if (/^-[ugphCDRT]$/.test(words[j]!.text)) j += 1;
     }
   }
   return false;
@@ -648,8 +652,8 @@ const PASSWORD_FLAGS: readonly {
 }[] = [
   { tool: /^sshpass$/, once: true, next: /^-p$/, attached: /^-p(?=.)/ },
   { tool: /^(?:docker|podman|nerdctl|buildah|helm|az|oc|skopeo|crane)$/, needs: /^login$/, next: /^-p$/, attached: /^-p=?(?=.)/ }, // prettier-ignore
-  { tool: /^(?:mysql|mariadb)/, attached: /^-p(?=.)/ },
-  { tool: /^mongo/, next: /^-p$/, attached: /^-p(?=.)/ },
+  { tool: /^(?:mysql|mariadb)(?:-?(?:dump|admin|import|check|sh))?$/, attached: /^-p(?=.)/ },
+  { tool: /^mongo(?:sh|dump|restore|import|export)?$/, next: /^-p$/, attached: /^-p(?=.)/ },
   { tool: /^7z/, attached: /^-p(?=.)/ },
   { tool: /^(?:un)?zip$/, next: /^-P$/, attached: /^-P(?=.)/ },
   { tool: /^redis-cli$/, next: /^(?:-a|--pass|auth)$/i },
@@ -740,7 +744,8 @@ function findCommandSecrets(text: string, commands: readonly Command[], found: R
 /** Whether a command's `--value` or `--body` is a secret's, and not a pull request's. */
 function storesValue(words: readonly Word[], tool: string, takes: boolean): boolean {
   if (tool === "git") return false;
-  if (tool === "gh" && !words.some((word) => /^(?:secret|variable)$/.test(word.text))) return false;
+  if (tool === "gh" && !words.slice(1, 4).some((word) => /^(?:secret|variable)$/.test(word.text)))
+    return false;
   return (
     takes ||
     words.some((word) => /^put-(?:parameter|secret)/.test(word.text) || namesSecret(word.text))

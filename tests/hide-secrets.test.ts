@@ -187,6 +187,7 @@ describe("hideSecrets", () => {
     ["if ! sshpass -p hunter2 ssh h; then x; fi", "hunter2"],
     // The flag and its value in one word.
     ["gh secret set DB_PASSWORD --body=hunter2", "hunter2"],
+    ["gh -R o/r secret set DB --body hunter2", "hunter2"],
     ["aws ssm put-parameter --name /db/password --value=hunter2", "hunter2"],
     ["az keyvault secret set --vault-name v --name n --value=hunter2", "hunter2"],
     // Names run together.
@@ -200,6 +201,8 @@ describe("hideSecrets", () => {
     ["echo hunter2 | sudo -S systemctl restart x", "hunter2"],
     ['ssh h "echo hunter2 | sudo -S systemctl restart x"', "hunter2"],
     ["echo bob:hunter2 | chpasswd", "hunter2"],
+    ["echo hunter2 | sudo -u bob -S ls", "hunter2"],
+    [`echo "mail_password: ${appPassword}" >> c.yml`, "abcd", "mnop"],
     ['"hunter2" | ConvertTo-SecureString -AsPlainText -Force', "hunter2"],
     ["printf 'DB_PASSWORD=%s\\n' hunter2 >> .env", "hunter2"],
     ["http -a bob:hunter2 https://x", "hunter2"],
@@ -245,6 +248,15 @@ describe("hideSecrets", () => {
       "docker exec -i c bash <<'EOF'\nexport TOKEN=hunter2; git add -A\nEOF",
       `docker exec -i c bash <<'EOF'\nexport TOKEN=${HIDDEN}; git add -A\nEOF`,
     ],
+    // The name is inside the inner quotes too.
+    [
+      "ssh h 'curl -H '\\''Authorization: Bearer hunter2abc'\\'' https://x' && git add -A",
+      `ssh h 'curl -H '\\''Authorization: Bearer ${HIDDEN}'\\'' https://x' && git add -A`,
+    ],
+    [
+      `ssh h 'echo '"'"'TOKEN=hunter2'"'"' >> .env' && git add -A`,
+      `ssh h 'echo '"'"'TOKEN=${HIDDEN}'"'"' >> .env' && git add -A`,
+    ],
     ["TOKEN='hunt'\\''er2' x && git add -A", `TOKEN='${HIDDEN}' x && git add -A`],
     ["sshpass -p hunter2 ssh -p 2222 h", `sshpass -p ${HIDDEN} ssh -p 2222 h`],
     [`cat /work/data/${fill(32)}/notes.txt`, `cat /work/data/${HIDDEN}/notes.txt`],
@@ -260,6 +272,7 @@ describe("hideSecrets", () => {
     "docker run --name mongo -p 27017:27017 mongo && docker run --name mysql -p3306:3306 mysql",
     "npm run auth:migrate && BYPASS=1 rg hasSymbolToStringTagKinda src",
     "echo hello | npx playwright test --grep login",
+    "gh issue create --label secret --body 'Say what changed' && ssh mongo-host -p 2222",
     "echo '=== AUTHOR ===' && git log --format=%an",
     "git commit -m 'Checks PASS: Static and build pass (3m22s), tokens: input and output'",
     "npm view next-auth 5.0.0-beta.30",
@@ -349,6 +362,8 @@ describe("hideSecrets", () => {
         for (const command of [
           `ssh -o ConnectTimeout=10 -o BatchMode=yes -i ~/.ssh/id me@host "TOKEN=hunter2 x && ${then}"`,
           `bash -c 'TOKEN='\\''hunter2'\\'' x && ${then}'`,
+          `ssh h 'curl -H '\\''X-Api-Key: hunter2'\\'' https://x' && ${then}`,
+          `ssh h 'echo '\\''TOKEN=hunter2'\\'' >> .env' && ${then}`,
           `sh <<EOF\nTOKEN=hunter2 x\n${then}\nEOF`,
         ]) {
           const filtered = hideSecrets(command);
