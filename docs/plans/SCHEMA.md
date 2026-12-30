@@ -1112,6 +1112,11 @@ HTTP: `GET` and `PATCH /items/{id}/docs/{doc}` and `GET /items/{id}/docs/{doc}/c
 value in it would put the document back into each of them. `doc-change` carries sizes and the revision
 only, and a test pins that no value reaches any event of the item.
 
+## 8d. `ItemChat` — chats in a framing app
+
+`(itemId, app, machine, chatId)` → `title`, written by `chat_link` and listed on the item's page. A pointer the board
+never follows; at most 50 per item. See `../embedding.md`.
+
 ## 9. `agents` — registry and names
 
 | Field | Type | Meaning |
@@ -1422,6 +1427,12 @@ Anything describing what this build *is*, rather than how it is configured, is a
 | `PORT` | int | Port it listens on. Same ownership. |
 | `NODE_ENV` | `development` · `production` · `test` | Set by the toolchain, not by an operator. |
 | `SHADOW_DATABASE_URL` | connection string | Development and CI only. The disposable database the migration drift check drops and rebuilds. Never points at anything anyone cares about. |
+
+One is bootstrap because it is a security boundary that nothing reachable over the API may widen:
+
+| Variable | Values | Meaning |
+|---|---|---|
+| `STANDUP_APP_ORIGINS` | comma-separated origins, default none | The apps that may show the board in a frame and exchange messages with it (`../embedding.md`). |
 
 The command-line adapter adds two of its own, bootstrap for the same reason:
 
@@ -1750,6 +1761,7 @@ Deliberately small. MCP servers exposing sixty-odd tools are easy to find, and e
 | `checkpoint` | Record what you tried, what you ruled out, what's next. |
 | `note` | Leave a timestamped remark on an item. |
 | `doc` | **Documents (§8c).** One tool, `action: "get" \| "list" \| "patch"` (over the operations `doc_get`, `doc_list`, `doc_patch`). Where anything big, technical or agent-only goes, instead of the title, headline, body or `customFields`: write some keys of a named document, read keys or a prefix of it, or read it across an item's children. Paged under the response limit; `ifRev` refuses a write to a key someone else has written since you read. |
+| `chat_link` | Link a chat in a desktop app to an item, or unlink it (`../embedding.md`). |
 | `claim` | Take ownership of an item in a role. Atomic — two agents can't both win. Returns `crew_name` — the name the claiming session is now known by, assigned automatically (§9, §21). |
 | `release` | Give up ownership. |
 | `heartbeat` | Still alive. Unnecessary if your hook is flushing tool calls — that stamps it. Call it if you run no hook. |

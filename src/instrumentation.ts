@@ -16,6 +16,16 @@ export async function register() {
 
   await announceBackfillWindow();
   await announceHistoricalVerificationWindow();
+  await announceRefusedAppOrigins();
+}
+
+/** Says so when an entry in the app origins list was left out, so a typo is not silent. */
+async function announceRefusedAppOrigins(): Promise<void> {
+  const { APP_ORIGINS_ENV_VAR, parseAllowedOrigins } = await import("./lib/embed/origins");
+  const { refused } = parseAllowedOrigins(process.env[APP_ORIGINS_ENV_VAR]);
+  if (refused === 0) return;
+  const { log } = await import("./lib/log");
+  log.warn(`${APP_ORIGINS_ENV_VAR}: ${refused} entries are not a plain origin and were ignored.`);
 }
 
 /**

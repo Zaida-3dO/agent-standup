@@ -40,7 +40,7 @@ import { FOLDED_INTO } from "@/lib/service/describe/reachability";
  * undone and the count stay right because something new arrived in the same
  * window, which is exactly the drift a typed figure hides.
  */
-const EXPECTED_MCP_TOOL_COUNT = 32;
+const EXPECTED_MCP_TOOL_COUNT = 33;
 
 /**
  * How many tool names the folds remove from the surface.

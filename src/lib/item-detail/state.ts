@@ -52,6 +52,7 @@ export async function fetchItemDetail(
     assignments: detail.assignments ?? [],
     previousHolders: detail.previousHolders ?? [],
     documents: detail.documents ?? [],
+    chats: detail.chats ?? [],
   };
 }
 

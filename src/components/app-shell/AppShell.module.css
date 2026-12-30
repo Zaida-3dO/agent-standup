@@ -57,3 +57,10 @@
   min-height: 0;
   overflow: auto;
 }
+
+/* Embedded in an app's side panel (docs/embedding.md): the page alone. The
+   class is on `<html>` before first paint — see `@/lib/embed/boot`. */
+:global(html.embed) .shell > :not(.column),
+:global(html.embed) .column > header {
+  display: none;
+}

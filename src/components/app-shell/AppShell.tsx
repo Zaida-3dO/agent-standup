@@ -15,10 +15,11 @@
 // profile in as active and visible — see `onCreateSubmit` below, and
 // `addPerson`'s own header (`./state.ts`) for why landing it in `people`
 // is a separate step from activating it.
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { useProfile } from "@/lib/profile/ProfileProvider";
+import { useEmbed } from "@/components/embed/EmbedProvider";
 import { createErrorMessage, createPerson } from "@/lib/profile/create";
 import { emptyCounts, fetchNavCounts, type NavCounts } from "@/lib/nav/counts";
 import { DEFAULT_DENSITY, densityClass, writeStoredDensity, type Density } from "@/lib/nav/density";
@@ -44,6 +45,9 @@ const compactClass = densityClass("compact");
 
 export function AppShell({ children }: { children: ReactNode }) {
   const profile = useProfile();
+  // Moves when a framing app asks for fresh data: it remounts the page and
+  // re-reads the badge counts.
+  const { refreshKey } = useEmbed();
   // Read here rather than in the view, so the view stays hook-free and
   // callable as a plain function in the DOM-free harness. `usePathname` can
   // return null before the router has resolved; `?? undefined` maps that to
@@ -113,7 +117,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [personId]);
+  }, [personId, refreshKey]);
 
   // Loaded once, on mount. Not per profile: a saved view is a way of looking
   // at the work, not a claim about a person, so it is the same list whoever
@@ -230,7 +234,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           available to every page while the shell's own prop flow is
           untouched; the toast itself is `position: fixed`, so where it sits
           in the tree does not affect where it renders. */}
-        <UndoToastHost>{children}</UndoToastHost>
+        <UndoToastHost>
+          <Fragment key={refreshKey}>{children}</Fragment>
+        </UndoToastHost>
       </AppShellViewWithPalette>
     </PaletteHost>
   );

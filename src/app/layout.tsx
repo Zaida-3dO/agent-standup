@@ -5,6 +5,8 @@ import { GeistMono } from "geist/font/mono";
 import { ProfileProvider } from "@/lib/profile/ProfileProvider";
 import { AppShell } from "@/components/app-shell/AppShell";
 import { densityBootScript } from "@/lib/nav/density";
+import { embedBootScript } from "@/lib/embed/boot";
+import { EmbedProvider } from "@/components/embed/EmbedProvider";
 // The design system. Imported here and nowhere else — this is the only
 // place in the app that loads a global stylesheet, so every token below is
 // available to every component's CSS module without any of them importing
@@ -44,10 +46,15 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             single load. The script only ever adds one class and swallows
             its own errors — see `densityBootScript`. */}
         <script dangerouslySetInnerHTML={{ __html: densityBootScript() }} />
+        {/* Likewise before paint: a framed side panel never shows the frame
+            it is about to drop. */}
+        <script dangerouslySetInnerHTML={{ __html: embedBootScript() }} />
       </head>
       <body>
         <ProfileProvider>
-          <AppShell>{children}</AppShell>
+          <EmbedProvider>
+            <AppShell>{children}</AppShell>
+          </EmbedProvider>
         </ProfileProvider>
       </body>
     </html>

@@ -255,4 +255,14 @@ export interface ItemDetail {
    * renders as one with an empty list.
    */
   readonly documents?: readonly DetailDocument[];
+  /** Chats linked to the item (`chat_link`). Optional for the same reason. */
+  readonly chats?: readonly DetailChat[];
+}
+
+/** One chat in a framing app that belongs to the item (docs/embedding.md). */
+export interface DetailChat {
+  readonly app: string;
+  readonly machine: string;
+  readonly chatId: string;
+  readonly title: string | null;
 }

@@ -50,6 +50,7 @@ export const HTTP_ROUTES: readonly HttpRoute[] = [
   { path: "/api/items/{id}/artifacts", methods: ["GET", "POST"] },
   { path: "/api/items/{id}/blocked-on-tool", methods: ["POST"] },
   { path: "/api/items/{id}/body", methods: ["GET"] },
+  { path: "/api/items/{id}/chats", methods: ["POST"] },
   { path: "/api/items/{id}/complete", methods: ["POST"] },
   { path: "/api/items/{id}/detail", methods: ["GET"] },
   { path: "/api/items/{id}/docs/{doc}", methods: ["GET", "PATCH"] },

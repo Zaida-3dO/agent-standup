@@ -1406,6 +1406,12 @@ dispatch ergonomic. It has shipped and works, and reversing it would cost more t
 
 ---
 
+## 21. A desktop app frames the board; the board does not grow a desktop side (2026-12-30)
+
+An app shows the board's own pages, and which origins may do that is deployment configuration, empty by default, never a setting: the contract is [`../embedding.md`](../embedding.md).
+
+---
+
 ## 14. Still open
 
 1. **Exact band numbers** beyond the starting values above.

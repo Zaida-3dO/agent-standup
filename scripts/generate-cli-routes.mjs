@@ -239,6 +239,9 @@ export const UNWRAP = {
   doc_list: null,
   doc_patch: null,
 
+  // `changed` says whether an unlink found anything, so the envelope stays.
+  chat_link: null,
+
   // The intervention catalogue's configuration surface, under
   // `/api/interventions/**` rather than `/api/settings/**` because these keys
   // are deliberately outside `SETTINGS_REGISTRY` and the settings routes

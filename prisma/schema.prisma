@@ -179,6 +179,7 @@ model Item {
   // The item's documents: keyed JSON entries agents load on demand and the
   // board never shows (`ItemDoc`, `ItemDocEntry`).
   docs        ItemDoc[]
+  chats       ItemChat[]
   // `Item_archivedAt_idx` is deliberately absent here and lives only in the
   // migration SQL. It is a PARTIAL index — `WHERE "archivedAt" IS NOT NULL`
   // — which this schema language cannot express, and declaring the full
@@ -357,6 +358,22 @@ model ItemDocEntry {
   @@id([itemId, doc, key])
 }
 
+// A chat in a framing app that belongs to an item (docs/embedding.md). The
+// board stores the pointer and never reads the chat: `app`, `machine` and
+// `chatId` are what the app gave, and the three together name the chat there.
+model ItemChat {
+  itemId    String
+  item      Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  app       String
+  machine   String
+  chatId    String
+  title     String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([itemId, app, machine, chatId])
+}
+
 // An external pointer an item carries — the Slack thread it was discussed
 // in, the ticket that prompted it, the design doc it implements.
 //
@@ -470,7 +487,6 @@ model Assignment {
    * The lease key this claim was made under — one value carrying
    * `rootSessionId`, `sessionId`, `holderType` and `holderId`
    * (src/lib/lease-key.ts).
-   *
    * Nullable because a row written by an older build genuinely has none,
    * and because it is always derivable from the four `NOT NULL` columns
    * beside it — so a missing key loses no information and needs no

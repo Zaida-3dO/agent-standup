@@ -54,6 +54,7 @@ import { currentTipCommitSha } from "@/lib/item-detail/view";
 import { bodyFor, type VerifyStateStatus } from "./VerifyStateAction";
 import { useProfile } from "@/lib/profile/ProfileProvider";
 import { ItemDetailView } from "./ItemDetailView";
+import { useEmbed } from "@/components/embed/EmbedProvider";
 import type { AgentPanelState } from "./AgentPanel";
 import type { ArchiveActionState } from "./ArchiveAction";
 import {
@@ -346,6 +347,7 @@ export function ItemDetailContainer({ itemId }: ItemDetailContainerProps) {
     status: "idle",
   });
   const { activeProfile } = useProfile();
+  const { host: appHost, ask } = useEmbed();
 
   // ── Archive and restore ──────────────────────────────────────
   //
@@ -756,6 +758,8 @@ export function ItemDetailContainer({ itemId }: ItemDetailContainerProps) {
 
   return (
     <ItemDetailView
+      appHost={appHost}
+      onAsk={ask}
       loadState={loadState}
       activeTab={activeTab}
       onTabChange={onTabChange}

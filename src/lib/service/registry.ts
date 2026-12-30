@@ -311,6 +311,8 @@ import { backfill } from "./operations/backfill";
 import { docPatch } from "./operations/doc-patch";
 import { docGet } from "./operations/doc-get";
 import { docList } from "./operations/doc-list";
+// A chat in a framing app, recorded against the item it is about.
+import { chatLink } from "./operations/chat-link";
 
 /**
  * Every service operation, by name.
@@ -433,6 +435,7 @@ export const OPERATION_REGISTRY = {
   [docPatch.name]: docPatch,
   [docGet.name]: docGet,
   [docList.name]: docList,
+  [chatLink.name]: chatLink,
 } as const satisfies Record<string, AnyOperation>;
 
 export type OperationRegistry = typeof OPERATION_REGISTRY;

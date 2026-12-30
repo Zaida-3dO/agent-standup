@@ -50,6 +50,14 @@ export const GENERATED_ROUTES: Readonly<Record<string, GeneratedRoute>> = Object
     sendsBody: true,
     unwrapKey: null,
   },
+  chat_link: {
+    method: "POST",
+    path: "/api/items/{id}/chats",
+    pathFields: { id: "itemId" },
+    queryFields: {},
+    sendsBody: true,
+    unwrapKey: null,
+  },
   checkpoint: {
     method: "POST",
     path: "/api/checkpoints",

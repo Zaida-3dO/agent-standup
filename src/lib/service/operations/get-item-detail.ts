@@ -75,6 +75,7 @@ import {
 // view has to be the column the board shows for that same project.
 import { resolveItemId } from "../items/resolve-id";
 import { summariseDocuments, type ItemDocumentSummary } from "./documents-shared";
+import { readItemChats, type ItemChatRecord } from "../items/chats";
 import { columnForProject, columnForState, type BoardColumn } from "../board/columns";
 import type { ItemStateValue } from "../state-machine/states";
 import {
@@ -295,6 +296,8 @@ export interface ItemDetailOutput {
    * "notes: 12 entries, 9 KB" without carrying the progress.
    */
   readonly documents: readonly ItemDocumentSummary[];
+  /** Chats in a framing app linked to this item (`chat_link`), newest first. */
+  readonly chats: readonly ItemChatRecord[];
 }
 
 interface RawSubtreeRow {
@@ -648,6 +651,7 @@ export const getItemDetail = defineOperation({
       assignments,
       previousHolders,
       documents: await summariseDocuments(ctx.db, id),
+      chats: await readItemChats(ctx.db, id),
     };
   },
 });

@@ -45,6 +45,7 @@ import type { EventType } from "@/lib/events";
 import { boardLinkFor } from "@/lib/item-detail/board-link";
 import { bodyExcerpt } from "@/lib/item-detail/excerpt";
 import { documentLine } from "@/lib/item-detail/documents";
+import { ChatsPanel, type ChatsPanelProps } from "./ChatsPanel";
 import { SubtaskTree } from "./SubtaskTree";
 import { HistoryList } from "./HistoryList";
 import { PlanPanel } from "./PlanPanel";
@@ -71,6 +72,9 @@ import { statusSummary } from "@/lib/item-detail/status";
 import styles from "./ItemDetail.module.css";
 
 export interface ItemDetailViewProps {
+  /** The app framing this page, once it has said hello (docs/embedding.md). */
+  readonly appHost?: ChatsPanelProps["host"];
+  readonly onAsk?: ChatsPanelProps["onAsk"];
   readonly loadState: DetailLoadState;
   /** Which section is showing. Defaults to Overview so a caller that does not track tabs still renders. */
   readonly activeTab?: DetailTab;
@@ -219,6 +223,8 @@ export function ItemDetailView({
   onVerifyState,
   archive,
   cancel,
+  appHost = null,
+  onAsk,
 }: ItemDetailViewProps) {
   if (loadState.status === "error") {
     return (
@@ -600,6 +606,12 @@ export function ItemDetailView({
               ))}
             </ul>
           )}
+          <ChatsPanel
+            itemId={item.id}
+            chats={loadState.detail.chats ?? []}
+            host={appHost}
+            onAsk={onAsk}
+          />
         </div>,
       )}
 
