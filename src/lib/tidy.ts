@@ -84,7 +84,15 @@ const UNDERWAY = new Set(["planning", "executing", "in_review"]);
 
 async function readCandidates(db: TransactionHandle): Promise<Candidate[]> {
   return db.$queryRawUnsafe<Candidate[]>(
-    `SELECT i."id", i."title", i."state"::text AS "state",
+    // Who is held is worked out once, upwards from the live claims: asking it
+    // per item reads the whole table again each time.
+    `WITH RECURSIVE held AS (
+       SELECT a."itemId" AS "id" FROM "Assignment" a WHERE a."releasedAt" IS NULL
+       UNION
+       SELECT c."parentId" FROM "Item" c JOIN held h ON c."id" = h."id"
+        WHERE c."parentId" IS NOT NULL
+     )
+     SELECT i."id", i."title", i."state"::text AS "state",
             i."blockedReason", i."blockedOnType"::text AS "blockedOnType",
             i."blockedOnPersonId", i."unblockAt", i."pauseReason", i."resumeCondition",
             GREATEST(
@@ -93,15 +101,7 @@ async function readCandidates(db: TransactionHandle): Promise<Candidate[]> {
               (SELECT MAX(a."releasedAt") FROM "Assignment" a WHERE a."itemId" = i."id")
             ) AS "lastActivity",
             EXISTS (SELECT 1 FROM "Assignment" a WHERE a."itemId" = i."id") AS "claimed",
-            EXISTS (
-              WITH RECURSIVE under AS (
-                SELECT i."id" AS "id"
-                UNION ALL
-                SELECT c."id" FROM "Item" c JOIN under u ON c."parentId" = u."id"
-              )
-              SELECT 1 FROM "Assignment" a
-               WHERE a."releasedAt" IS NULL AND a."itemId" IN (SELECT "id" FROM under)
-            ) AS "held",
+            i."id" IN (SELECT "id" FROM held) AS "held",
             (SELECT COUNT(*)::int FROM "Event" o
               WHERE o."itemId" = i."id" AND o."type" = 'open_loop'
                 AND NOT EXISTS (
@@ -385,6 +385,10 @@ export async function tidyBoard(
   const idleMs = settings.values["tidy.idle_after_seconds"] * 1000;
   const changes: TidyEntry[] = [];
   const proposals: TidyEntry[] = [];
+
+  // The database spends seconds compiling the whole-board read and milliseconds
+  // running it, so compiling is off for this transaction.
+  await db.$executeRawUnsafe("SET LOCAL jit = off");
 
   for (const item of await readCandidates(db)) {
     const idle = now.getTime() - item.lastActivity.getTime() >= idleMs;

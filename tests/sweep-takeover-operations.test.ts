@@ -681,12 +681,36 @@ describeIfDb("sweep / takeover operations — against Postgres", () => {
       blockedReason: `needs ${delivered} and one other task`,
       blockedOnType: "external_process",
     });
+    // Held from below: someone is on a part of it, so it is left alone.
+    const busy = await make("busy parent", {
+      state: "blocked",
+      blockedReason: `waiting on ${delivered}`,
+      blockedOnType: "external_process",
+    });
+    const part = await make("busy part", { parentId: busy, kind: "subtask", depth: 2 });
+    await prisma.assignment.create({
+      data: {
+        itemId: part,
+        holderType: "agent",
+        holderId: "a",
+        sessionId: "live",
+        rootSessionId: "live",
+        machine: "laptop",
+        role: "builder",
+        claimedAt: old,
+      },
+    });
     const container = await make("container", { state: "on_deck" });
     await make("child", { state: "merged", parentId: container, kind: "subtask", depth: 2 });
 
+    const budgets: unknown[] = [];
     const run = async (mode: "report" | "apply", dryRun = false) => {
+      const runner = prismaTransactionRunner(prisma, { timeout: 5000 });
       const tidying = new ServiceRuntime({
-        transaction: prismaTransactionRunner(prisma),
+        transaction: (body, options) => {
+          budgets.push(options);
+          return runner(body, options);
+        },
         resolveSnapshot: async () => ({
           ...defaultSnapshot(),
           values: { ...defaultSnapshot().values, "tidy.mode": mode },
@@ -717,6 +741,8 @@ describeIfDb("sweep / takeover operations — against Postgres", () => {
     }
     expect(await stateOf(abandoned)).toBe("executing");
     expect(await prisma.event.count()).toBe(0);
+    // Reading the whole board gets longer than an ordinary call.
+    expect(budgets[0]).toEqual({ timeout: 30_000 });
 
     const done = await run("apply");
     expect(done.applied).toBe(true);

@@ -141,6 +141,8 @@ export interface Operation<
    * already resolved. It receives no client and opens no transaction.
    */
   readonly handler: (ctx: ServiceContext, input: Input) => Promise<Output>;
+  /** A longer transaction budget than ordinary calls get, for whole-board work. */
+  readonly transactionTimeoutMs?: number;
 }
 
 /**
@@ -193,4 +195,5 @@ export interface AnyOperation {
   readonly contract?: OperationContract;
   readonly input: ParsesInput;
   readonly handler: (ctx: ServiceContext, input: never) => Promise<unknown>;
+  readonly transactionTimeoutMs?: number;
 }
