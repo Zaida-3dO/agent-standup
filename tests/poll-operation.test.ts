@@ -499,8 +499,9 @@ describeIfDb("an app reporting its plan usage", () => {
     await prisma.machineAccount.create({ data: { machineName: name, accountId: name } });
   }
 
-  async function report(input: Record<string, unknown>) {
-    return (await runtime.call("report_usage", input, { caller: {} })) as {
+  async function report(input: Record<string, unknown>, caller: { machine?: string } = {}) {
+    return (await runtime.call("report_usage", input, { caller })) as {
+      overrodeMachine: string | null;
       usage: { status: string };
       bands: Readonly<Record<string, BandDecision>>;
     };
@@ -573,6 +574,57 @@ describeIfDb("an app reporting its plan usage", () => {
 
     const account = await prisma.account.findUniqueOrThrow({ where: { id: "rolled" } });
     expect(account.usage5hResetsAt).toBeNull();
+  });
+
+  it("keeps a stored reset when told null, and refuses a time that is not one", async () => {
+    await wire("nulls");
+    const resetsAt = hoursFromNow(3);
+    await report({
+      machine: "nulls",
+      usage5h: 96,
+      takenAt: hoursFromNow(-0.1),
+      resetsAt5h: resetsAt,
+    });
+    await report({ machine: "nulls", usage5h: 97, takenAt: hoursFromNow(0), resetsAt5h: null });
+
+    const account = await prisma.account.findUniqueOrThrow({ where: { id: "nulls" } });
+    expect(account.usage5hResetsAt?.toISOString()).toBe(resetsAt);
+    for (const takenAt of [null, 1_900_000_000]) {
+      const error = await report({ machine: "nulls", usage5h: 1, takenAt }).catch(
+        (e: unknown) => e,
+      );
+      expect((error as { code: string }).code).toBe("invalid_input");
+    }
+  });
+
+  it("records against the machine the token proves, whatever the report says", async () => {
+    await wire("proved");
+    await wire("claimed");
+    const result = await report(
+      { machine: "claimed", usage5h: 30, takenAt: hoursFromNow(0) },
+      { machine: "proved" },
+    );
+
+    expect(result.overrodeMachine).toBe("claimed");
+    const claimed = await prisma.account.findUniqueOrThrow({ where: { id: "claimed" } });
+    expect(claimed.usage5h).toBeNull();
+  });
+
+  it("claims no surplus once the window has reset, wherever the poller says it is", async () => {
+    await wire("passed");
+    await report({
+      machine: "passed",
+      usage5h: 10,
+      takenAt: hoursFromNow(-0.01),
+      resetsAt5h: hoursFromNow(-0.001),
+    });
+    const polled = (await runtime.call(
+      "poll",
+      { machine: "passed", elapsedHours: { fiveHour: 4.5 } },
+      { caller: {} },
+    )) as { bands: Record<string, BandDecision> };
+
+    expect(polled.bands["passed"]).not.toHaveProperty("surplus");
   });
 
   it("refuses a reading from the future, which would block every later one", async () => {

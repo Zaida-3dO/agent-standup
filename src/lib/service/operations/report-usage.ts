@@ -14,16 +14,26 @@ import type { BandDecision } from "@/lib/budget/bands";
 /** Clock skew allowed. A time further ahead would block every later reading. */
 const MAX_AHEAD_MS = 5 * 60 * 1000;
 
+// Dates as ISO strings only: coercion reads `null` or unix seconds as 1970, which
+// would be stored over a good reading.
+const isoTime = z
+  .string()
+  .datetime({ offset: true })
+  .transform((at) => new Date(at));
+/** Many clients send `null` for a value they do not know. */
+const resetTime = isoTime.nullish().transform((at) => at ?? undefined);
+
 const inputSchema = z
   .object({
     machine: z.string().min(1),
     usage5h: usageFigure.optional(),
     usageWeekly: usageFigure.optional(),
-    takenAt: z.coerce
-      .date()
-      .refine((at) => at.getTime() <= Date.now() + MAX_AHEAD_MS, "takenAt is in the future"),
-    resetsAt5h: z.coerce.date().optional(),
-    resetsAtWeekly: z.coerce.date().optional(),
+    takenAt: isoTime.refine(
+      (at) => at.getTime() <= Date.now() + MAX_AHEAD_MS,
+      "takenAt is in the future",
+    ),
+    resetsAt5h: resetTime,
+    resetsAtWeekly: resetTime,
   })
   .strict();
 
