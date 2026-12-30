@@ -24,7 +24,7 @@
 //
 // It runs on every tool call, so every pattern and lookahead is bounded, and
 // a value that is read and then kept is not read again.
-import { Quotes, readCommands, type Command, type Span, type Word } from "./shell-words";
+import { Quotes, readCommands, spliceAt, type Command, type Span, type Word } from "./shell-words";
 
 /** What stands in for a value. */
 export const HIDDEN = "***";
@@ -73,10 +73,12 @@ const MAX_VALUE = 4000;
 
 /** Names a secret wherever it sits inside a longer name. */
 const STRONG =
-  "token|secret|passw(?:or)?d|passphrase|credential|authorization|" +
+  "token|secret|passw(?:or)?d|passphrase|passcode|credential|authorization|" +
+  // `SSHPASS=`, `DBPASS=`, but not `bypass=`.
+  "(?<=[a-z])(?<!by|com|sur|tres|over|under)pass(?==)|" +
   "(?:api|access|master|auth|private|signing|encryption|account|shared|license)[_-]?key";
 /** Short enough to sit inside other words, so it counts only as a word of its own. */
-const SHORT = "cookie|key|pass|pwd|pw|tok|auth|otp|pin|sig|dsn";
+const SHORT = "cookie|key|pass|pwd|pw|tok|auth|otp|pin|sig|dsn|creds|jwt";
 
 const SHORT_NAME = new RegExp(`^(?:${SHORT})$`, "i");
 const NAME = new RegExp(`(?:(${STRONG})|(${SHORT}))([\\w-]{0,40})`, "gi");
@@ -113,12 +115,13 @@ function readName(match: RegExpExecArray, before: string): Name | undefined {
   return {
     keyword,
     suffix,
-    password: /^(?:secret|passw|passphrase|pwd|pw|pass|otp|pin)/i.test(keyword),
+    password: /^(?:secret|passw|passphrase|passcode|pwd|pw|pass|otp|pin)/i.test(keyword),
   };
 }
 
 /** Whether a whole word (`DB_PASSWORD`, `/run/secrets/api-key`) names one. */
 function namesSecret(word: string): boolean {
+  if (/\s/.test(word)) return false;
   const text = word.slice(-120);
   NAME.lastIndex = 0;
   for (let match = NAME.exec(text); match !== null; match = NAME.exec(text)) {
@@ -155,13 +158,16 @@ function isReference(text: string, literalDollar = false): boolean {
 /** `bash -c "…"`, `ssh host "…"`: what is inside is commands, not one value. */
 const RUNS_ITS_TEXT = /(?:^|\s)(?:-\w{0,4}c|-Command|eval|exec\s[^\n]{0,60}|ssh\s[^\n]{0,60})\s+$/i;
 
-/** Reads values out of one text, knowing its quotes. */
+/** Reads values out of one text, knowing its quotes and which of them hold commands. */
 class ValueReader {
   private readonly quotes: Quotes;
   private wordStart = 0;
   private wordEnd = -1;
 
-  constructor(readonly text: string) {
+  constructor(
+    readonly text: string,
+    private readonly scripts: ReadonlySet<number> = new Set(),
+  ) {
     this.quotes = new Quotes(text);
   }
 
@@ -175,7 +181,10 @@ class ValueReader {
   }
 
   runsItsText(span: Span): boolean {
-    return RUNS_ITS_TEXT.test(this.text.slice(Math.max(0, span.open - 80), span.open));
+    return (
+      this.scripts.has(span.open) ||
+      RUNS_ITS_TEXT.test(this.text.slice(Math.max(0, span.open - 80), span.open))
+    );
   }
 
   value(start: number, end: number, quote: string): Value | undefined {
@@ -189,6 +198,12 @@ class ValueReader {
     const outer = this.quoteAt(at);
     const limit = outer?.close ?? text.length;
 
+    const splice = outer?.quote === text[at] ? spliceAt(text, at) : "";
+    if (splice !== "" && at < limit) {
+      const from = at + splice.length;
+      const end = text.slice(from, Math.min(limit, from + MAX_VALUE)).indexOf(splice);
+      return end < 0 ? this.word(from) : this.value(from, from + end, "'");
+    }
     let slashes = 0;
     while (text[at + slashes] === "\\" && slashes < 7) slashes += 1;
     const quote = text[at + slashes] ?? "";
@@ -200,8 +215,17 @@ class ValueReader {
         return /^[\s;|&,)\]}]?$/.test(text[open + 1] ?? "") ? undefined : this.word(open + 1);
       }
       const end = this.closing(open + 1, text.slice(at, open), quote, limit);
-      if (end > open + 1 || text[end] === quote) return this.value(open + 1, end, quote);
-      return undefined;
+      if (end <= open + 1 && text[end] !== quote) return undefined;
+      // `'hunt'"er2"`: more of the same word.
+      if (
+        outer === undefined &&
+        slashes === 0 &&
+        /^\W(?:\\?["']|[\w$@!#%+^])/.test(text.slice(end, end + 3))
+      ) {
+        const rest = this.word(end + 1);
+        if (rest !== undefined) return this.value(open, rest.end, "");
+      }
+      return this.value(open + 1, end, quote);
     }
     return this.word(at);
   }
@@ -215,6 +239,12 @@ class ValueReader {
       const char = text[i];
       if (char === "\n" && lineEnd < 0) lineEnd = i;
       if (char === quote) {
+        const splice =
+          escapes === "" ? spliceAt(text, i) || (text[i + 1] === quote ? quote + quote : "") : "";
+        if (splice !== "") {
+          i += splice.length - 1;
+          continue;
+        }
         if (escapes === "") return i;
         if (text.slice(Math.max(from, i - escapes.length), i) === escapes)
           return i - escapes.length;
@@ -274,6 +304,8 @@ const SPACE = /(?:[ \t]{0,8}[\\`]\r?\n[ \t]{0,40}|[ \t]{1,8})/y;
 const AUTH_SCHEME = /^(?:bearer|basic|token|digest|apikey|bot|negotiate)[ \t]{1,8}/i;
 /** Commands that store the word after a name: `setx NAME value`. */
 const STORES_NEXT_WORD = /\b(?:setx|config\s+set|configure\s+set|set-secret)\b[^\n;|&]{0,200}$/i;
+const HEADER_FLAG = /(?:-H|--header|-Headers?)[= \t]{0,4}$/;
+const NEXT_COMMAND = /(?:^|\s)(?:&&|\|\|?|;)\s|;\s/;
 const FLAG_BEFORE = /(?:^|[\s"'`(=\\])--?[\w-]*$/;
 
 function sticky(pattern: RegExp, text: string, at: number): RegExpExecArray | null {
@@ -333,7 +365,18 @@ function findNamed(reader: ValueReader, data: readonly Range[], found: Range[]):
       const outer = reader.quoteAt(at);
       let end = -1;
       if (outer !== undefined && wordStart === outer.open + 1) {
-        if (separator === ":" || !reader.runsItsText(outer)) end = outer.close;
+        // `"auth: bump to v2"` is a sentence; a header has a header's name.
+        if (separator === ":") {
+          const header =
+            /^(?:(?:proxy-)?authorization|cookie|x-)/i.test(text.slice(wordStart, nameEnd)) ||
+            HEADER_FLAG.test(text.slice(Math.max(0, outer.open - 20), outer.open));
+          if (header) end = outer.close;
+        } else if (
+          !reader.runsItsText(outer) &&
+          !NEXT_COMMAND.test(text.slice(value.end, Math.min(outer.close, value.end + MAX_VALUE)))
+        ) {
+          end = outer.close;
+        }
       } else if (
         /(?:^|\n)[ \t]{0,40}(?:export[ \t]+|-[ \t]+)?$/.test(
           text.slice(Math.max(0, wordStart - 50), wordStart),
@@ -424,6 +467,8 @@ function keepAssigned(
   // `feat/auth-token-v2:main` names a branch.
   if (separator === ":" && !spaced && !quotedName) {
     if (/[\w-]\/[\w./-]*$/.test(text.slice(Math.max(0, wordStart - 60), wordStart))) return true;
+    // `npm run auth:migrate`.
+    if (counted && SHORT_NAME.test(name.keyword) && /^[a-z][a-z:-]*$/.test(value.text)) return true;
   }
   // `Checks PASS: all green`, `grep cookie: headers.txt`. A longer name
   // (`X-Auth-Token:`) is a header or a setting, never prose.
@@ -519,6 +564,7 @@ function findPrivateKeys(text: string, found: Range[]): void {
     let to = from;
     while (sticky(KEY_LINE, text, to) !== null) to = KEY_LINE.lastIndex;
     if (to > from + 24) found.push([begin.index, to]);
+    KEY_BEGINS.lastIndex = to;
   }
 }
 
@@ -529,6 +575,9 @@ const SEARCHES =
   /^(?:grep|egrep|rg|sed|awk|head|tail|jq|tee|less|cat|wc|sort|find|git|findstr|select-string)$/;
 const RUNS_CODE =
   /^(?:bash|sh|zsh|dash|ssh|wsl|pwsh|powershell|python[\d.]*|node|perl|ruby|php|psql|tsx)$/;
+/** Every later argument is a command, with no `-c` to say so. */
+const RUNS_ARGUMENTS =
+  /^(?:ssh|wsl|pwsh|powershell|tmux|screen|eval|watch|xargs|parallel|nix-shell)$/;
 const SECRET_FLAG = /^--?[\w-]*(?:password|passphrase|token|secret|credential|api-?key)[\w-]*$/i;
 
 function toolName(word: Word | undefined): string {
@@ -546,12 +595,29 @@ function skipPrefix(words: readonly Word[]): readonly Word[] {
     const word = words[first]!;
     if (
       !/^\w+=/.test(word.text) &&
-      !/^(?:sudo|env|exec|time|npx|command|nohup|\{|then|do|if|&)$/.test(word.text)
+      !/^(?:sudo|env|exec|time|npx|command|nohup|\{|!|then|do|if|elif|while|until|&)$/.test(
+        word.text,
+      )
     )
       break;
     first += 1;
   }
   return first === 0 ? words : words.slice(first);
+}
+
+/** `sudo -S`, `chpasswd`: a password is the first thing it reads. */
+function readsPassword(command: Command): boolean {
+  const { words } = command;
+  for (let i = 0; i < words.length && i < 40; i += 1) {
+    const tool = toolName(words[i]);
+    if (/^(?:chpasswd|convertto-securestring)$/.test(tool)) return true;
+    if (tool === "passwd" && words.some((word) => word.text === "--stdin")) return true;
+    if (tool !== "sudo") continue;
+    for (let j = i + 1; j < words.length && words[j]!.text.startsWith("-"); j += 1) {
+      if (/^-[A-Za-z]*S|^--stdin$/.test(words[j]!.text)) return true;
+    }
+  }
+  return false;
 }
 
 /** `gh secret set`, `docker login --password-stdin`, `vercel env add`. */
@@ -561,7 +627,8 @@ function takesSecret(command: Command): boolean {
   for (let i = 0; i < words.length && i < 40; i += 1) {
     const text = words[i]!.text;
     if (text.length > 80) continue;
-    if (SECRET_FLAG.test(text) || /^login$/i.test(text)) return true;
+    if (SECRET_FLAG.test(text)) return true;
+    if (/^login$/i.test(text) && words[i - 1]?.text.startsWith("-") !== true) return true;
     if (i > 0 && i < 6 && /^secrets?(?::set)?$/i.test(text)) return true;
     if (i > 0 && /^env$/i.test(text) && /^(?:add|set|update)$/i.test(words[i + 1]?.text ?? ""))
       return true;
@@ -576,8 +643,10 @@ const PASSWORD_FLAGS: readonly {
   readonly needs?: RegExp;
   readonly next?: RegExp;
   readonly attached?: RegExp;
+  /** The words after it belong to another command. */
+  readonly once?: boolean;
 }[] = [
-  { tool: /^sshpass$/, next: /^-p$/, attached: /^-p(?=.)/ },
+  { tool: /^sshpass$/, once: true, next: /^-p$/, attached: /^-p(?=.)/ },
   { tool: /^(?:docker|podman|nerdctl|buildah|helm|az|oc|skopeo|crane)$/, needs: /^login$/, next: /^-p$/, attached: /^-p=?(?=.)/ }, // prettier-ignore
   { tool: /^(?:mysql|mariadb)/, attached: /^-p(?=.)/ },
   { tool: /^mongo/, next: /^-p$/, attached: /^-p(?=.)/ },
@@ -590,6 +659,9 @@ const PASSWORD_FLAGS: readonly {
 ];
 
 const VALUE_FLAG = /^(?:--?value|--body|--secret-string|--plaintext|-b|-v)$/i;
+const VALUE_ATTACHED = /^--?(?:value|body|secret-string|plaintext)=/i;
+/** `-p 8080:80`, which a container named after a database is given too. */
+const PORTS = /^(?:[\d.]+:)?\d{1,5}:\d{1,5}(?:\/\w+)?$/;
 /** `-u name:password`, alone or behind flags that take nothing: `-su`. */
 const CURL_FLAG = /^-[sSfkLIvigGjJlnNpqRaB0-9#]*([ubU])/;
 
@@ -615,7 +687,10 @@ function findCommandSecrets(text: string, commands: readonly Command[], found: R
   // Whether anything further along each pipeline takes a secret, last first.
   const feeds: boolean[] = new Array<boolean>(commands.length + 1).fill(false);
   for (let i = commands.length - 1; i >= 0; i -= 1) {
-    feeds[i] = takesSecret(commands[i]!) || (commands[i]!.piped && feeds[i + 1]!);
+    feeds[i] =
+      takesSecret(commands[i]!) ||
+      readsPassword(commands[i]!) ||
+      (commands[i]!.piped && feeds[i + 1]!);
   }
 
   commands.forEach((command, index) => {
@@ -643,12 +718,33 @@ function findCommandSecrets(text: string, commands: readonly Command[], found: R
         hideWord(text, word, word.start, found);
       }
     }
-    if (takes)
-      for (const body of command.heredocs)
-        found.push([body.start, Math.max(body.start, body.end - 1)]);
+    if (takes) {
+      for (const body of command.heredocs) {
+        const end = text[body.end - 1] === "\n" ? body.end - 1 : body.end;
+        found.push([body.start, Math.max(body.start, end)]);
+      }
+    }
+    // `printf 'DB_PASSWORD=%s\n' value`.
+    const format =
+      tool === "printf" ? /([\w-]{1,80})["']?[=:] ?["']?%s/.exec(words[1]?.text ?? "") : null;
+    if (format !== null && namesSecret(format[1]!)) {
+      for (const word of words.slice(2, redirect < 0 ? undefined : redirect)) {
+        hideWord(text, word, word.start, found);
+      }
+    }
 
-    findArgumentSecrets(text, words, tool, takes, found);
+    findArgumentSecrets(text, words, tool, takes, takes || readsPassword(command), found);
   });
+}
+
+/** Whether a command's `--value` or `--body` is a secret's, and not a pull request's. */
+function storesValue(words: readonly Word[], tool: string, takes: boolean): boolean {
+  if (tool === "git") return false;
+  if (tool === "gh" && !words.some((word) => /^(?:secret|variable)$/.test(word.text))) return false;
+  return (
+    takes ||
+    words.some((word) => /^put-(?:parameter|secret)/.test(word.text) || namesSecret(word.text))
+  );
 }
 
 function findArgumentSecrets(
@@ -656,14 +752,18 @@ function findArgumentSecrets(
   words: readonly Word[],
   tool: string,
   takes: boolean,
+  reads: boolean,
   found: Range[],
 ): void {
-  const curl = words.slice(0, 6).some((word) => /^(?:curl|https?|xh)$/.test(toolName(word)));
-  const rules = PASSWORD_FLAGS.filter(
-    (rule) =>
-      rule.tool.test(tool) &&
-      (rule.needs === undefined || words.some((word) => rule.needs!.test(word.text))),
-  );
+  // The tool may be started by another: `docker exec db mysql …`, `timeout 9 curl …`.
+  const tools = SEARCHES.test(tool) ? [] : words.slice(0, 40).map(toolName);
+  const curl = tools.some((name) => /^(?:curl|https?|xh)$/.test(name));
+  const rules = PASSWORD_FLAGS.flatMap((rule) => {
+    const from = tools.findIndex((name) => rule.tool.test(name));
+    if (from < 0) return [];
+    if (rule.needs !== undefined && !words.some((word) => rule.needs!.test(word.text))) return [];
+    return [{ rule, from, done: false }];
+  });
   // Where `secrets set` or `create secret` ends.
   const stores = /^(?:set|put|add|create|import|update|write)$/i;
   const verb = words.findIndex(
@@ -681,32 +781,48 @@ function findArgumentSecrets(
     const next = words[i + 1];
     const flag = word.text.slice(0, 200);
 
-    if (flag === "<<<" && takes && next !== undefined) hideWord(text, next, next.start, found);
+    if (flag === "<<<" && reads && next !== undefined) hideWord(text, next, next.start, found);
 
     if (curl) {
       const letter = CURL_FLAG.exec(flag);
-      const long = /^--(user|proxy-user|cookie)(=?)/.exec(flag);
+      const long = /^--(user|proxy-user|cookie|auth)(=?)/.exec(flag) ?? /^-(a)$/.exec(flag);
       if (letter !== null || long !== null) {
         const cookie = letter?.[1] === "b" || long?.[1] === "cookie";
-        const attached = letter !== null ? flag.length > letter[0].length : long![2] !== "";
+        const attached = letter !== null ? flag.length > letter[0].length : long![2] === "=";
         const holder = attached ? word : next;
         const from = attached ? word.start + (letter ?? long!)[0].length : (next?.start ?? 0);
         if (holder !== undefined && !text.slice(from, from + 12).includes("://")) {
           hideAfterMark(text, holder, cookie ? "=" : ":", from, found);
+          // `-u key:` sends the key as the user, with no password.
+          const key = cookie
+            ? null
+            : /^["']?([^\s"':$<*]{6,300}):["']?$/.exec(text.slice(from, holder.end));
+          if (key !== null) {
+            const start = from + key[0].indexOf(key[1]!);
+            found.push([start, start + key[1]!.length]);
+          }
         }
       }
     }
-    for (const rule of rules) {
-      if (next !== undefined && rule.next?.test(flag) === true)
-        hideWord(text, next, next.start, found);
+    for (const state of rules) {
+      if (i <= state.from || state.done) continue;
+      const { rule } = state;
+      if (next !== undefined && rule.next?.test(flag) === true) {
+        if (!PORTS.test(next.text)) hideWord(text, next, next.start, found);
+        state.done = rule.once === true;
+      }
       const attached = rule.attached?.exec(flag);
-      if (attached != null)
+      if (attached != null && !PORTS.test(flag.slice(attached[0].length))) {
         hideWord(text, word, text.indexOf(attached[0], word.start) + attached[0].length, found);
+        state.done = rule.once === true;
+      }
     }
 
-    if (VALUE_FLAG.test(flag) && next !== undefined && tool !== "git") {
-      named ??= takes || verb > 0 || words.some((other) => /^put-(?:parameter|secret)/.test(other.text) || namesSecret(other.text)); // prettier-ignore
-      if (named) hideWord(text, next, next.start, found);
+    const joined = VALUE_ATTACHED.exec(flag);
+    if (joined !== null || (VALUE_FLAG.test(flag) && next !== undefined)) {
+      named ??= storesValue(words, tool, takes || verb > 0);
+      if (named && joined !== null) hideWord(text, word, word.start + joined[0].length, found);
+      else if (named) hideWord(text, next!, next!.start, found);
     }
     if (verb > 0 && i > verb) {
       const pair = /^(?:--from-literal=)?[\w./-]{1,100}=/.exec(flag);
@@ -789,6 +905,8 @@ function looksRandom(run: string): boolean {
     if (shape.digits > part.length * 0.9) continue;
     if (shape.digits >= 2 && shape.changes >= 0.18) return true;
     if (shape.digits >= 2 && shape.changes >= 0.12 && shape.vowels < 0.3) return true;
+    // Every capital starts a word: `hasSymbolToStringTag`.
+    if (/^[a-z]*(?:[A-Z][a-z]+)+$/.test(part)) continue;
     if (shape.mixed && shape.changes >= 0.35 && shape.vowels < 0.3) return true;
   }
   // Base64 and its URL-safe form, cut into parts by their own punctuation.
@@ -798,15 +916,23 @@ function looksRandom(run: string): boolean {
   return shape.mixed && shape.digits >= 1 && shape.changes >= 0.3 && shape.vowels < 0.28;
 }
 
+/** `/work/snapshots/a1B2…`: at least two parts are plain words. */
+function isPath(run: string): boolean {
+  const parts = run.split("/");
+  return parts.filter((part) => /^[A-Za-z]?[a-z]{2,}(?:[_-][a-z]+)*$/.test(part)).length >= 2;
+}
+
 function hideRandomRuns(text: string): string {
-  return text.replace(RUN, (run, offset: number) =>
+  return text.replace(RUN, (run, offset: number) => {
     // A content digest is published on purpose, and names what was pulled.
-    /sha(?:256|384|512)[:-]$/.test(text.slice(Math.max(0, offset - 7), offset)) ||
-    /^sha(?:256|384|512)-/.test(run) ||
-    !looksRandom(run)
-      ? run
-      : HIDDEN,
-  );
+    if (/sha(?:256|384|512)[:-]$/.test(text.slice(Math.max(0, offset - 7), offset))) return run;
+    if (/^sha(?:256|384|512)-/.test(run) || !looksRandom(run)) return run;
+    if (!isPath(run)) return HIDDEN;
+    return run
+      .split("/")
+      .map((part) => (looksRandom(part) ? HIDDEN : part))
+      .join("/");
+  });
 }
 
 // ── All of it ────────────────────────────────────────────────────────────
@@ -825,6 +951,23 @@ function hideRanges(text: string, ranges: Range[]): string {
   return out + text.slice(kept);
 }
 
+/** Where the quoted strings start that a command runs: `ssh host "…"`, `sh -c "…"`. */
+function findScripts(commands: readonly Command[]): Set<number> {
+  const scripts = new Set<number>();
+  for (const { words } of commands) {
+    let runs = false;
+    for (let i = 0; i < words.length; i += 1) {
+      const word = words[i]!;
+      const flag = words[i - 1]?.text ?? "";
+      if (word.quote !== "" && (runs || /^(?:-\w{0,4}c|--?command|--run)$/i.test(flag))) {
+        scripts.add(word.start);
+      }
+      if (i < 40 && RUNS_ARGUMENTS.test(toolName(word))) runs = true;
+    }
+  }
+  return scripts;
+}
+
 function hideOnce(text: string): string {
   let out = text;
   for (const format of TOKEN_FORMATS) out = out.replace(format, HIDDEN);
@@ -832,15 +975,15 @@ function hideOnce(text: string): string {
   const found: Range[] = [];
   findPrivateKeys(out, found);
   findAddressPasswords(out, found);
-  const reader = new ValueReader(out);
   const commands = readCommands(out);
+  const reader = new ValueReader(out, findScripts(commands));
   const data: Range[] = [];
   for (const command of commands) {
     if (command.heredocs.length === 0) continue;
+    const words = skipPrefix(command.words);
     if (
-      skipPrefix(command.words)
-        .slice(0, 3)
-        .some((word) => RUNS_CODE.test(toolName(word)))
+      !/^(?:cat|tee)$/.test(toolName(words[0])) &&
+      words.slice(0, 40).some((word) => RUNS_CODE.test(toolName(word)))
     )
       continue;
     for (const body of command.heredocs) data.push([body.start, body.end]);

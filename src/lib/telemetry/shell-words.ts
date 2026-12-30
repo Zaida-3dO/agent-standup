@@ -16,6 +16,18 @@ export interface Span {
   readonly quote: string;
 }
 
+/**
+ * How a quote is written inside a string of its own kind: `'it'\\''s'`. The
+ * shell sees three strings glued together; whoever wrote it means one.
+ */
+export function spliceAt(text: string, at: number): string {
+  if (text[at] === "'") {
+    if (text.startsWith("'\\''", at)) return "'\\''";
+    if (text.startsWith("'\"'\"'", at)) return "'\"'\"'";
+  } else if (text[at] === '"' && text.startsWith('"\'"\'"', at)) return '"\'"\'"';
+  return "";
+}
+
 /** Finds closing quotes, remembering which kinds have none left. */
 class QuoteFinder {
   private readonly none = new Set<string>();
@@ -33,8 +45,11 @@ class QuoteFinder {
       const char = this.text[i];
       if (escaped) {
         if (char === quote && this.text[i - 1] === "\\") return i;
-      } else if (char === quote) return i;
-      else if (char === "\\" && quote === '"') i += 1;
+      } else if (char === quote) {
+        const splice = spliceAt(this.text, i);
+        if (splice === "" || i + splice.length > this.to) return i;
+        i += splice.length - 1;
+      } else if (char === "\\" && quote === '"') i += 1;
     }
     this.none.add(kind);
     return -1;
@@ -108,7 +123,7 @@ const MAX_DEPTH = 3;
  */
 export function readCommands(text: string): Command[] {
   const commands: Command[] = [];
-  readRegion(text, 0, text.length, false, 0, commands);
+  readRegion(text, 0, text.length, "", 0, commands);
   return commands;
 }
 
@@ -116,23 +131,26 @@ function readRegion(
   text: string,
   from: number,
   to: number,
-  escapedQuotes: boolean,
+  /** The quote this region is written inside, or `""`. */
+  outerQuote: string,
   depth: number,
   commands: Command[],
 ): void {
   const finder = new QuoteFinder(text, to);
-  const nested: { from: number; to: number; escaped: boolean }[] = [];
+  const escapedQuotes = outerQuote === '"';
+  const nested: { from: number; to: number; quote: string }[] = [];
+  const lastSplice = new Map<string, number>();
   let words: Word[] = [];
   let heredocs: { start: number; end: number }[] = [];
   let pending: string[] = [];
   let commandStart = from;
   let wordStart = -1;
-  let quoted: { start: number; end: number; quote: string } | undefined;
+  let quoted: { start: number; end: number; quote: string; mark: number } | undefined;
 
   const endWord = (at: number): void => {
     if (wordStart < 0) return;
     const whole = quoted !== undefined && quoted.start === wordStart && quoted.end === at;
-    const trim = whole ? (escapedQuotes && text[wordStart] === "\\" ? 2 : 1) : 0;
+    const trim = whole ? quoted!.mark : 0;
     words.push({
       start: wordStart,
       end: at,
@@ -176,7 +194,7 @@ function readRegion(
         }
         if (start >= end) continue;
         heredocs.push({ start, end });
-        if (depth < MAX_DEPTH) nested.push({ from: start, to: end, escaped: false });
+        if (depth < MAX_DEPTH) nested.push({ from: start, to: end, quote: "" });
       }
       pending = [];
       endCommand(i, false);
@@ -197,6 +215,25 @@ function readRegion(
       i += next === "\n" ? 2 : 3;
       continue;
     }
+    const splice = outerQuote !== "" && char === outerQuote ? spliceAt(text, i) : "";
+    if (splice !== "") {
+      // A quoted word inside a script that is itself quoted.
+      if (wordStart < 0) wordStart = i;
+      const open = i + splice.length;
+      if (!lastSplice.has(splice)) lastSplice.set(splice, text.lastIndexOf(splice, to - 1));
+      const close = lastSplice.get(splice)! < open ? -1 : text.indexOf(splice, open);
+      if (close < 0) {
+        i = open;
+        continue;
+      }
+      const end = close + splice.length;
+      if (quoted === undefined) quoted = { start: i, end, quote: char, mark: splice.length };
+      if (depth < MAX_DEPTH && /\s/.test(text.slice(open, close))) {
+        nested.push({ from: open, to: close, quote: "" });
+      }
+      i = end;
+      continue;
+    }
     const escapedQuote = escapedQuotes && char === "\\" && next === '"';
     if (char === "\\" && !escapedQuote) {
       if (wordStart < 0) wordStart = i;
@@ -211,10 +248,12 @@ function readRegion(
         i = open + 1;
         continue;
       }
-      if (quoted === undefined) quoted = { start: i, end: close + 1, quote: text[open]! };
+      if (quoted === undefined) {
+        quoted = { start: i, end: close + 1, quote: text[open]!, mark: escapedQuote ? 2 : 1 };
+      }
       const inner = escapedQuote ? close - 1 : close;
       if (depth < MAX_DEPTH && /\s/.test(text.slice(open + 1, inner))) {
-        nested.push({ from: open + 1, to: inner, escaped: text[open] === '"' && !escapedQuote });
+        nested.push({ from: open + 1, to: inner, quote: escapedQuote ? "" : text[open]! });
       }
       i = close + 1;
       continue;
@@ -246,6 +285,6 @@ function readRegion(
   }
   endCommand(to, false);
   for (const region of nested) {
-    readRegion(text, region.from, region.to, region.escaped, depth + 1, commands);
+    readRegion(text, region.from, region.to, region.quote, depth + 1, commands);
   }
 }

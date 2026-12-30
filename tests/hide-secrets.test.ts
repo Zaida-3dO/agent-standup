@@ -178,6 +178,32 @@ describe("hideSecrets", () => {
     // Inside a command that another one runs.
     [`bash -lc "curl -u bob:hunter2 https://x"`, "hunter2"],
     [`wsl -- bash -c 'PASSWORD=hunter2 npm start'`, "hunter2"],
+    // Started by another program.
+    ["docker exec db mysql -uroot -phunter2 -e 'select 1'", "hunter2"],
+    ["docker exec cache redis-cli -a hunter2 FLUSHALL", "hunter2"],
+    ["kubectl exec db-0 -- mysql -uroot -phunter2 -e 'show tables'", "hunter2"],
+    ["timeout 10 sshpass -p hunter2 ssh h", "hunter2"],
+    ["wsl -d Ubuntu -- sshpass -p hunter2 ssh h", "hunter2"],
+    ["if ! sshpass -p hunter2 ssh h; then x; fi", "hunter2"],
+    // The flag and its value in one word.
+    ["gh secret set DB_PASSWORD --body=hunter2", "hunter2"],
+    ["aws ssm put-parameter --name /db/password --value=hunter2", "hunter2"],
+    ["az keyvault secret set --vault-name v --name n --value=hunter2", "hunter2"],
+    // Names run together.
+    ["SSHPASS='hunter2' sshpass -e ssh h", "hunter2"],
+    ["DBPASS=hunter2 PASSCODE=hunter3 CREDS=hunter4 x", "hunter2", "hunter3", "hunter4"],
+    // A quote inside the value.
+    ["DB_PASSWORD='hunt'\\''er2secret' npm start", "hunt", "er2secret"],
+    ["$env:DB_PASSWORD = 'hunt''er2secret'; npm start", "hunt", "er2secret"],
+    [`DB_PASSWORD='hunt'"er2" npm start`, "hunt", "er2"],
+    // Read by whatever comes next.
+    ["echo hunter2 | sudo -S systemctl restart x", "hunter2"],
+    ['ssh h "echo hunter2 | sudo -S systemctl restart x"', "hunter2"],
+    ["echo bob:hunter2 | chpasswd", "hunter2"],
+    ['"hunter2" | ConvertTo-SecureString -AsPlainText -Force', "hunter2"],
+    ["printf 'DB_PASSWORD=%s\\n' hunter2 >> .env", "hunter2"],
+    ["http -a bob:hunter2 https://x", "hunter2"],
+    ["curl -u hunter2: https://x", "hunter2"],
     // Cut before its closing line.
     [join("-----BEGIN ", "PRIVATE KEY-----\n", fill(64), "\n", fill(30)), fill(30)],
   ])("hides a value in a place that names it: %s", (command, ...values) => {
@@ -198,13 +224,42 @@ describe("hideSecrets", () => {
       "psql postgresql://app:hunter2@db:5432/x -c 'select 1'",
       `psql postgresql://app:${HIDDEN}@db:5432/x -c 'select 1'`,
     ],
+    // A script inside quotes goes on after the value.
+    [
+      "bash -c 'export TOKEN='\\''hunter2'\\'' && git add -A'",
+      `bash -c 'export TOKEN='\\''${HIDDEN}'\\'' && git add -A'`,
+    ],
+    [
+      `ssh h 'cd /srv && DB_PASSWORD='"'"'hunter2'"'"' npm start && git add -A'`,
+      `ssh h 'cd /srv && DB_PASSWORD='"'"'${HIDDEN}'"'"' npm start && git add -A'`,
+    ],
+    [
+      'ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 -i ~/.ssh/id user@host "TOKEN=hunter2 git add -A"',
+      `ssh -o StrictHostKeyChecking=no -o ConnectTimeout=10 -i ~/.ssh/id user@host "TOKEN=${HIDDEN} git add -A"`,
+    ],
+    [
+      'tmux send-keys "TOKEN=hunter2 ./deploy && git add -A" Enter',
+      `tmux send-keys "TOKEN=${HIDDEN} ./deploy && git add -A" Enter`,
+    ],
+    [
+      "docker exec -i c bash <<'EOF'\nexport TOKEN=hunter2; git add -A\nEOF",
+      `docker exec -i c bash <<'EOF'\nexport TOKEN=${HIDDEN}; git add -A\nEOF`,
+    ],
+    ["TOKEN='hunt'\\''er2' x && git add -A", `TOKEN='${HIDDEN}' x && git add -A`],
+    ["sshpass -p hunter2 ssh -p 2222 h", `sshpass -p ${HIDDEN} ssh -p 2222 h`],
+    [`cat /work/data/${fill(32)}/notes.txt`, `cat /work/data/${HIDDEN}/notes.txt`],
   ])("keeps the command around the value: %s", (command, want) => {
     expect(hideSecrets(command)).toBe(want);
   });
 
   it.each([
     "npm test -- --run",
-    "cd ~/work/4kView/2dApp && ls C:/Users/Me/Code/2dView/App2",
+    "cd ~/work/Http2Server && ls C:/Users/Me/Code/Utf8Reader/App2",
+    "git commit -m 'auth: bump to v2.1.0 and tidy the readme' && git push",
+    'gh pr create --title "auth: rotate key2 on login" --body "Pass: 12 tests"',
+    "docker run --name mongo -p 27017:27017 mongo && docker run --name mysql -p3306:3306 mysql",
+    "npm run auth:migrate && BYPASS=1 rg hasSymbolToStringTagKinda src",
+    "echo hello | npx playwright test --grep login",
     "echo '=== AUTHOR ===' && git log --format=%an",
     "git commit -m 'Checks PASS: Static and build pass (3m22s), tokens: input and output'",
     "npm view next-auth 5.0.0-beta.30",
@@ -262,6 +317,9 @@ describe("hideSecrets", () => {
       `curl -H "Authorization: Bearer ${long}" https://x`,
       "echo it's a token: x",
       `bash -c "TOKEN=hunter2 npm test"`,
+      "docker exec db mysql -phunter2",
+      "echo hunter2 | sudo -S ls",
+      "git commit -m 'auth: bump to v2'",
     ];
     const guarded = [
       "git add -A",
@@ -282,6 +340,17 @@ describe("hideSecrets", () => {
     for (const name of names) {
       for (const then of guarded) {
         for (const command of [`${name} && ${then}`, `${name}; ${then}`, `${name}\n${then}`]) {
+          const filtered = hideSecrets(command);
+          for (const guard of guards) {
+            expect([filtered, guard(filtered)]).toEqual([filtered, guard(command)]);
+          }
+        }
+        // The same, as a script another program runs.
+        for (const command of [
+          `ssh -o ConnectTimeout=10 -o BatchMode=yes -i ~/.ssh/id me@host "TOKEN=hunter2 x && ${then}"`,
+          `bash -c 'TOKEN='\\''hunter2'\\'' x && ${then}'`,
+          `sh <<EOF\nTOKEN=hunter2 x\n${then}\nEOF`,
+        ]) {
           const filtered = hideSecrets(command);
           for (const guard of guards) {
             expect([filtered, guard(filtered)]).toEqual([filtered, guard(command)]);
@@ -323,6 +392,11 @@ describe("hideSecrets", () => {
     'token="\\',
     'token="',
     "a1B2c3D4e5F6g7H8",
+    "-----BEGIN PRIVATE KEY-----\nAAAA\n\ncookie: a",
+    "'\\''",
+    "token='\"'\"'",
+    "sudo -S ",
+    "mysql ",
     "echo a | ",
     "docker login ",
     "gh secret set ",
@@ -362,6 +436,8 @@ describe("hideSecrets", () => {
     const record = buildRecord({ event, now: 0 });
     expect(record?.command).toContain(HIDDEN);
     expect(record?.command).not.toContain(fill(8));
+    const read = buildRecord({ event, now: 0, paths: ["https://app:hunter2@db/x"] });
+    expect(read?.paths).toEqual([`https://app:${HIDDEN}@db/x`]);
   });
 
   it("covers everything a finding is recorded with, before it is cut", () => {
