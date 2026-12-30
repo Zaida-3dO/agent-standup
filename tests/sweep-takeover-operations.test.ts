@@ -660,7 +660,7 @@ describeIfDb("sweep / takeover operations — against Postgres", () => {
     const delivered = await make("delivered", { state: "merged" });
     const waiting = await make("waiting", {
       state: "paused",
-      pauseReason: "after the other one is done",
+      pauseReason: "after that task is done",
       resumeCondition: `when ${delivered} lands`,
     });
     // A time still to come holds it, though the item it names is delivered.
@@ -674,6 +674,11 @@ describeIfDb("sweep / takeover operations — against Postgres", () => {
     await make("more to it", {
       state: "blocked",
       blockedReason: `waiting on ${delivered} and a sign-off from the vendor`,
+      blockedOnType: "external_process",
+    });
+    await make("a second task", {
+      state: "blocked",
+      blockedReason: `needs ${delivered} and one other task`,
       blockedOnType: "external_process",
     });
     const container = await make("container", { state: "on_deck" });
@@ -705,6 +710,7 @@ describeIfDb("sweep / takeover operations — against Postgres", () => {
       expect(report.applied).toBe(false);
       expect(summary(report.changes)).toEqual(expected);
       expect(summary(report.proposals)).toEqual([
+        "a second task: unblocked -> on_deck",
         "half landed: landed -> merged",
         "more to it: unblocked -> on_deck",
       ]);

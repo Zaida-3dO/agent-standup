@@ -58,7 +58,7 @@ export interface BlockingIssue {
  * Every reason `draft` would be refused, checked before it is sent.
  *
  * These mirror refusals the server really makes — a missing `title` is
- * `title is required`, a missing `area` fails the `area`/`areas` XOR — so
+ * `title is required`, sending both `area` and `areas` is refused — so
  * the dialog can state them beside the field instead of the person
  * discovering them as a 400 after pressing a button.
  *

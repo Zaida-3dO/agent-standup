@@ -165,9 +165,9 @@ type Verdict = Pick<TidyEntry, "rule" | "reason" | "to"> & { readonly change: bo
 /** Words that only say "waiting for that item" around the item they name. */
 const JOINING_WORDS = new Set(
   (
-    "a after an and are at be been being blocked blocker blocking by can close closed closes " +
+    "a after an are at be been being blocked blocker blocking by can close closed closes " +
     "complete completed completes delivered depends done finish finished finishes for has have " +
-    "in is it item land landed lands merge merged merges needs of on one other paused project " +
+    "in is it item land landed lands merge merged merges needs of on paused project " +
     "resume ship shipped ships subtask task that the this to unblock until upon wait waiting " +
     "waits when which will"
   ).split(" "),
