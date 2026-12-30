@@ -41,7 +41,10 @@ export interface ServiceRuntimeOptions {
    * must roll back — that is the contract this whole module rests on, and
    * `prismaTransactionRunner` below is the production implementation of it.
    */
-  transaction: <T>(body: (db: TransactionHandle) => Promise<T>) => Promise<T>;
+  transaction: <T>(
+    body: (db: TransactionHandle) => Promise<T>,
+    options?: { timeout?: number },
+  ) => Promise<T>;
   /**
    * Resolves the settings snapshot. Called **exactly once per call**, by
    * `callOperation`, before the transaction opens.
@@ -391,36 +394,40 @@ export class ServiceRuntime {
     // for it there.
     let produced: readonly InterventionFinding[] = [];
     try {
-      result = await this.#transaction(async (db) => {
-        const ctx: ServiceContext = {
-          db,
-          settings,
-          caller,
-          operation: operation.name,
-          filled,
-        };
-        const output = await operation.handler(ctx, parsed.data as never);
-        // Step 4b — the producer for the service-delivery channel
-        // (MILESTONES.md #128).
-        //
-        // **Inside the transaction, because this is the only place with a
-        // database handle.** The deliverer that runs after it is
-        // synchronous and holds no handle, deliberately — see
-        // `deliverInterventions` above — so the findings it delivers have
-        // to be produced here and handed forward. Before this existed the
-        // delivery step called `decideDelivery` with no findings at all,
-        // and the accumulator's only filler anywhere was the hook route:
-        // the channel drained a tank nothing on this path ever filled.
-        //
-        // **After the handler, deliberately.** Every entry it can fire
-        // reads a fact the handler may have just changed — a commit
-        // artifact recorded, a review requested, a state moved — so asking
-        // first would report the world as it was one moment before the
-        // caller changed it, and a session that had just opened its pull
-        // request would be told to open one.
-        produced = await this.#produceInterventions(db, caller, settings, operation.kind);
-        return output;
-      });
+      result = await this.#transaction(
+        async (db) => {
+          const ctx: ServiceContext = {
+            db,
+            settings,
+            caller,
+            operation: operation.name,
+            filled,
+          };
+          const output = await operation.handler(ctx, parsed.data as never);
+          // Step 4b — the producer for the service-delivery channel
+          // (MILESTONES.md #128).
+          //
+          // **Inside the transaction, because this is the only place with a
+          // database handle.** The deliverer that runs after it is
+          // synchronous and holds no handle, deliberately — see
+          // `deliverInterventions` above — so the findings it delivers have
+          // to be produced here and handed forward. Before this existed the
+          // delivery step called `decideDelivery` with no findings at all,
+          // and the accumulator's only filler anywhere was the hook route:
+          // the channel drained a tank nothing on this path ever filled.
+          //
+          // **After the handler, deliberately.** Every entry it can fire
+          // reads a fact the handler may have just changed — a commit
+          // artifact recorded, a review requested, a state moved — so asking
+          // first would report the world as it was one moment before the
+          // caller changed it, and a session that had just opened its pull
+          // request would be told to open one.
+          produced = await this.#produceInterventions(db, caller, settings, operation.kind);
+          return output;
+        },
+        (operation.transactionTimeoutMs && { timeout: operation.transactionTimeoutMs }) ||
+          undefined,
+      );
     } catch (error) {
       if (!isRehearsalRollback(error)) throw error;
       result = { outcome: error.outcome };
@@ -659,5 +666,6 @@ export function prismaTransactionRunner(
   client: TransactionCapableClient,
   options?: { timeout?: number; maxWait?: number },
 ): ServiceRuntimeOptions["transaction"] {
-  return <T>(body: (db: TransactionHandle) => Promise<T>) => client.$transaction(body, options);
+  return <T>(body: (db: TransactionHandle) => Promise<T>, override?: { timeout?: number }) =>
+    client.$transaction(body, { ...options, ...override });
 }
