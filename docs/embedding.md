@@ -56,24 +56,24 @@ starts again at `ready`, so answer every `ready`.
 
 ### Board to app
 
-| `type` | Fields | When |
-|---|---|---|
-| `ready` | `app` (`"agent-standup"`), `path`, `capabilities` (strings) | The page has loaded in a frame. |
-| `navigated` | `path`, `title`, `itemId?` | After `hello`, on every new page, and again when the page's heading arrives or changes. `itemId` is set on an item's page. |
-| `openExternal` | `url` (absolute, `http` or `https`) | The reader followed a link that leaves the board. The board does not open it. |
-| `hostShortcut` | `key`, `meta`, `ctrl`, `shift`, `alt` | The reader pressed a combination the app reserved. The board does nothing else with it. |
-| `ask` | `itemId`, `chat`: `{ app, machine, chatId }` or `"new"` | The reader pressed "Ask here" or "Ask in a new chat" on an item. |
+| `type`         | Fields                                                      | When                                                                                                                       |
+| -------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `ready`        | `app` (`"agent-standup"`), `path`, `capabilities` (strings) | The page has loaded in a frame.                                                                                            |
+| `navigated`    | `path`, `title`, `itemId?`                                  | After `hello`, on every new page, and again when the page's heading arrives or changes. `itemId` is set on an item's page. |
+| `openExternal` | `url` (absolute, `http` or `https`)                         | The reader followed a link that leaves the board. The board does not open it.                                              |
+| `hostShortcut` | `key`, `meta`, `ctrl`, `shift`, `alt`                       | The reader pressed a combination the app reserved. The board does nothing else with it.                                    |
+| `ask`          | `itemId`, `chat`: `{ app, machine, chatId }` or `"new"`     | The reader pressed "Ask here" or "Ask in a new chat" on an item.                                                           |
 
 `capabilities` is `["navigate", "invalidate", "theme", "profile", "hostShortcut", "openExternal", "ask"]`.
 
 ### App to board
 
-| `type` | Fields | Effect |
-|---|---|---|
-| `hello` | `host`: `{ label, scheme }`; `theme`: `"dark"`, `"light"` or `null`; `profileId`: string or `null`; `reservedShortcuts?` | Names the app. `null` leaves the theme or the profile as it is. |
-| `navigate` | `path` | Goes there, if `path` is on the list below. |
-| `active` | `visible` (boolean) | Says whether the panel is showing. Refreshes asked for while hidden happen on return. |
-| `invalidate` | — | Re-reads the page's data. Waits while the reader is in a text field. |
+| `type`       | Fields                                                                                                                   | Effect                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `hello`      | `host`: `{ label, scheme }`; `theme`: `"dark"`, `"light"` or `null`; `profileId`: string or `null`; `reservedShortcuts?` | Names the app. `null` leaves the theme or the profile as it is.                       |
+| `navigate`   | `path`                                                                                                                   | Goes there, if `path` is on the list below.                                           |
+| `active`     | `visible` (boolean)                                                                                                      | Says whether the panel is showing. Refreshes asked for while hidden happen on return. |
+| `invalidate` | —                                                                                                                        | Re-reads the page's data. Waits while the reader is in a text field.                  |
 
 - `host.label` is 1 to 40 characters, shown as "Open in <label>".
 - `host.scheme` matches `[a-z][a-z0-9+.-]{0,31}` and is not `http`, `https`, `javascript`, `data`, `file`, `vbscript`,
@@ -91,14 +91,14 @@ An item can list the chats in the app that are about it. The board stores the po
 
 `chat_link` is the operation: the MCP tool of that name, or `POST /api/items/{id}/chats` with a bearer token.
 
-| Field | |
-|---|---|
-| `action` | `"link"` (default) or `"unlink"` |
-| `itemId` | the item (a short id works; over HTTP it is the path) |
-| `app` | the app's name: letters, digits, `.`, `_`, `~`, `-` |
-| `machine` | where the chat lives, up to 128 characters |
-| `chatId` | the chat's id there, same characters as `app` |
-| `title` | optional, up to 200 characters; left out, the stored one stays |
+| Field     |                                                                |
+| --------- | -------------------------------------------------------------- |
+| `action`  | `"link"` (default) or `"unlink"`                               |
+| `itemId`  | the item (a short id works; over HTTP it is the path)          |
+| `app`     | the app's name: letters, digits, `.`, `_`, `~`, `-`            |
+| `machine` | where the chat lives, up to 128 characters                     |
+| `chatId`  | the chat's id there, same characters as `app`                  |
+| `title`   | optional, up to 200 characters; left out, the stored one stays |
 
 `(item, app, machine, chatId)` names one link: linking again updates the title. An item holds at most 50. The item's
 page and `get_item` with detail list them.
@@ -107,10 +107,10 @@ page and `get_item` with detail list them.
 
 Shown only once `hello` has named a scheme:
 
-| Link | Opens |
-|---|---|
-| `<scheme>://board/items/<itemId>` | the item |
-| `<scheme>://board/items/<itemId>/chats/<chatId>` | one of its chats |
-| `<scheme>://board/items/<itemId>/new` | a new chat about it |
+| Link                                             | Opens               |
+| ------------------------------------------------ | ------------------- |
+| `<scheme>://board/items/<itemId>`                | the item            |
+| `<scheme>://board/items/<itemId>/chats/<chatId>` | one of its chats    |
+| `<scheme>://board/items/<itemId>/new`            | a new chat about it |
 
 The app registers the scheme and checks what it is handed: these links are text anybody can write.
