@@ -108,6 +108,26 @@ describe("parseHookPayload accepts what it understands", () => {
   });
 });
 
+describe("a tool result", () => {
+  it("loses its secret values before it is cut, so half of one is never carried", () => {
+    // Only recognisable with the `@` that the cut would take away.
+    const address = `postgresql://app:hunter2${"y".repeat(60)}@db/x`;
+    const parsed = parseHookPayload(
+      JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s-1",
+        tool_name: "Bash",
+        tool_input: { command: "env" },
+        tool_response: `API_KEY=hunter2\n${"x ".repeat(1975)}${address}`,
+      }),
+    );
+    const result = parsed.ok ? parsed.event.toolResult : undefined;
+    expect(result).toMatch(/^API_KEY=\*\*\*\n/);
+    expect(result).not.toContain("hunter2");
+    expect(result!.length).toBeLessThanOrEqual(4000);
+  });
+});
+
 describe("parseHookPayload refuses what it cannot read", () => {
   it("refuses text that is not JSON", () => {
     const result = parseHookPayload("not json at all");

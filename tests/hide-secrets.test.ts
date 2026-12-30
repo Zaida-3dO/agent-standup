@@ -378,5 +378,15 @@ describe("hideSecrets", () => {
     expect(JSON.stringify(capture)).not.toContain(fill(8));
     expect(capture?.command).toContain(HIDDEN);
     expect(capture?.overrideReason).toBe(`it needs PASSWORD=${HIDDEN}`);
+
+    // A one-letter value grows when it is hidden. The ingest refuses the whole
+    // batch for a field over its limit.
+    const growing = "PASSWORD=x ".repeat(180);
+    const [grown] = buildCaptures(
+      [{ ...finding, messages: { plain: growing, prominent: "" } } as InterventionFinding],
+      { sessionId: "s", overriddenEntryIds: ["entry"], overrideReason: growing.slice(0, 1000) },
+    );
+    expect(grown?.message).toHaveLength(2000);
+    expect(grown?.overrideReason).toHaveLength(1000);
   });
 });

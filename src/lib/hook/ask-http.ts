@@ -221,7 +221,7 @@ export function createHttpAsk({
           sessionId: event.sessionId,
           ...(event.tool === undefined ? {} : { tool: event.tool }),
           ...(event.command === undefined ? {} : { command: hideSecrets(event.command) }),
-          ...(event.toolResult === undefined ? {} : { toolResult: hideSecrets(event.toolResult) }),
+          ...(event.toolResult === undefined ? {} : { toolResult: event.toolResult }),
         }),
         ...(signal === undefined ? {} : { signal }),
       });

@@ -102,6 +102,10 @@ export const HOOK_SOURCE_PATHS = Object.freeze([
   "src/lib/cli/hook-command.ts",
   "src/lib/cli/spool-file.ts",
   "src/lib/build-constants.ts",
+  // What the hook takes out of a command, and how much of it is kept.
+  "src/lib/telemetry/contract.ts",
+  "src/lib/telemetry/hide-secrets.ts",
+  "src/lib/telemetry/shell-words.ts",
   "scripts/build-hook-scripts.mjs",
 ]);
 

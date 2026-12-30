@@ -49,6 +49,10 @@ export type InterventionOutcome = (typeof INTERVENTION_OUTCOMES)[number];
  */
 export const MAX_CAPTURED_COMMAND = 200;
 
+/** The longest message and reason `record_intervention` accepts. */
+export const MAX_CAPTURED_MESSAGE = 2000;
+export const MAX_CAPTURED_REASON = 1000;
+
 /** One firing, ready to be written. */
 export interface InterventionCapture {
   readonly entryId: string;
@@ -194,10 +198,10 @@ export function buildCaptures(
       phase: finding.phase,
       ...(context.tool === undefined ? {} : { tool: context.tool }),
       ...(command === undefined ? {} : { command }),
-      message: hideSecrets(finding.messages.plain),
+      message: hideSecrets(finding.messages.plain).slice(0, MAX_CAPTURED_MESSAGE),
       ...(overrideReason === undefined || overrideReason === ""
         ? {}
-        : { overrideReason: hideSecrets(overrideReason) }),
+        : { overrideReason: hideSecrets(overrideReason).slice(0, MAX_CAPTURED_REASON) }),
     };
   });
 }

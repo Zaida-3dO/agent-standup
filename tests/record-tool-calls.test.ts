@@ -527,6 +527,64 @@ describeIfDb("record_tool_calls — telemetry ingest against Postgres", () => {
       expect(rows[0]!.command!.endsWith(TRUNCATION_MARKER)).toBe(true);
     });
 
+    it("takes secret values out of everything it stores, whatever the client sent", async () => {
+      // A hook installed on another machine can be older than this server and
+      // send commands as they were typed. The password below is only
+      // recognisable whole, and the cap falls inside it, so filtering after
+      // the cut would keep its first half.
+      const itemId = await seedItem();
+      await claim(itemId, "s-secret");
+      const start = "psql postgresql://app:";
+      const straddling = `${"x ".repeat((MAX_COMMAND_CHARS - 60) / 2)}${start}hunter2${"y".repeat(60)}@db/x`;
+
+      const result = await record("s-secret", [
+        call({ command: "API_KEY=hunter2 npm start", paths: ["https://app:hunter2@db/x"] }),
+        call({ command: straddling }),
+        call({ command: `API_KEY=hunter2 ${"z ".repeat(MAX_COMMAND_CHARS * 4)}` }),
+      ]);
+      await runtime.call("record_intervention", {
+        sessionId: "s-secret",
+        captures: [
+          {
+            entryId: "I10",
+            outcome: "overridden",
+            level: "block-overridable",
+            phase: "pre",
+            command: "TOKEN=hunter2 git merge x",
+            message: "ran TOKEN=hunter2",
+            overrideReason: "it needs PASSWORD=hunter2",
+          },
+        ],
+      });
+      await runtime.call("register_process", {
+        machine: "laptop",
+        pid: 4821,
+        executable: "node",
+        sessionId: "s-secret",
+        description: "API_KEY=hunter2 node server.js",
+      });
+
+      const rows = await rowsFor("s-secret");
+      expect(rows[0]).toMatchObject({
+        command: "API_KEY=*** npm start",
+        paths: ["https://app:***@db/x"],
+      });
+      const stored = [
+        rows,
+        await prisma.$queryRaw`SELECT * FROM "intervention_events" WHERE "session_id" = 's-secret'`,
+        await prisma.registeredProcess.findMany({ where: { sessionId: "s-secret" } }),
+      ].map((found) =>
+        JSON.stringify(found, (_, v: unknown) => (typeof v === "bigint" ? String(v) : v)),
+      );
+      for (const text of stored) {
+        expect(text).toContain("***");
+        expect(text).not.toContain("hunter2");
+      }
+      // A value taken out is not a cap; only the very long one was cut.
+      expect(result.truncatedFields).toBe(1);
+      expect(rows[2]!.command!.endsWith(TRUNCATION_MARKER)).toBe(true);
+    });
+
     it("stores a command of EXACTLY the cap untouched", async () => {
       const itemId = await seedItem();
       await claim(itemId, "s-cap-2");
