@@ -23,6 +23,7 @@ export {
   WHAT_TO_TEST_MIN,
   WHAT_TO_TEST_TEXT_CHAR_CAP,
   findJargonHits,
+  hardCap,
   isDeliveryState,
   isNonDeliveryState,
   isTooSimilar,

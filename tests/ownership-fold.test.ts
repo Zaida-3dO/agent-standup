@@ -323,6 +323,32 @@ describeIfDb("ownership, against Postgres", () => {
     });
   });
 
+  describe("action release", () => {
+    it("gives up only your own claim, and nothing when the call names another holder", async () => {
+      const item = await makeItem();
+      const sessionId = nextSession("releaser");
+      await registerSessions(prisma, [sessionId]);
+      await runtime.call("ownership", {
+        action: "claim",
+        itemId: item.id,
+        role: "builder",
+        holderType: "agent",
+        holderId: "builder-a",
+        sessionId,
+      });
+      const release = (extra: Record<string, unknown>) =>
+        runtime.call("ownership", { action: "release", itemId: item.id, sessionId, ...extra });
+
+      for (const extra of [{ holderId: "builder-b" }, { holderType: "person" }, { force: true }]) {
+        await refusalFrom(release(extra));
+        expect(await heldBy(sessionId), JSON.stringify(extra)).toContain(item.id);
+      }
+
+      await release({ holderType: "agent", holderId: "builder-a" });
+      expect(await heldBy(sessionId)).not.toContain(item.id);
+    });
+  });
+
   describe("the shape of the tool", () => {
     it("refuses an action it does not have", async () => {
       const refusal = await refusalFrom(
@@ -361,9 +387,12 @@ describeIfDb("ownership, against Postgres", () => {
       // would get no signal that the field did nothing.
       const refusal = await refusalFrom(
         runtime.call("ownership", {
-          action: "release",
+          action: "takeover",
           itemId: "item-1",
-          sessionId: "sess-1",
+          fromSessionId: "sess-1",
+          bySessionId: "sess-2",
+          holderType: "agent",
+          holderId: "agent-a",
           leaseKey: "lk1.aaaa.bbbb",
         }),
       );

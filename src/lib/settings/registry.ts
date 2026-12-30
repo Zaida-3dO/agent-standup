@@ -291,6 +291,36 @@ export const SETTINGS_REGISTRY = {
     formerEnv: [],
   }),
 
+  "tidy.mode": define({
+    schema: z.enum(["report", "apply"]),
+    default: "report",
+    label: "Board tidying",
+    help:
+      "What the sweep does with the tidy rules (unblock, finish landed work, return abandoned " +
+      "work to on deck). `report` lists what would change and writes nothing; `apply` makes the " +
+      "changes the record leaves no doubt about, each as an event carrying the call that undoes " +
+      "it. Proposals are only ever listed. Run `sweep` with `dryRun` to read the list first.",
+    category: "Items",
+    appliesWhen: "next-sweep",
+    sensitive: false,
+    irreversible: false,
+    formerEnv: [],
+  }),
+
+  "tidy.idle_after_seconds": define({
+    schema: z.number().int().min(3600),
+    default: 259_200,
+    label: "Tidy after",
+    help:
+      "Seconds an item with no holder must have had no activity before the tidy rules finish it " +
+      "or return it to on deck. An unblock time that has passed does not wait for this.",
+    category: "Items",
+    appliesWhen: "next-sweep",
+    sensitive: false,
+    irreversible: false,
+    formerEnv: [],
+  }),
+
   // The lazy-eviction threshold. Deliberately far above
   // `dead_after_seconds`, and it governs holders that *have* a liveness
   // signal and have stopped producing it. A holder that has produced no

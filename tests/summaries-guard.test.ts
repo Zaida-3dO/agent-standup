@@ -15,6 +15,7 @@ import { summaryRequiredGuard } from "@/lib/service/summaries";
 import {
   DECISION_CHAR_CAP,
   HOW_VERIFIED_CHAR_CAP,
+  hardCap,
   SHIPPED_CHAR_CAP,
   SHIPPED_MAX,
 } from "@/lib/service/summaries/validate";
@@ -296,7 +297,7 @@ describeIfDb("the summaries guard, against Postgres", () => {
     it("refuses a shipped entry over the character cap and writes nothing", async () => {
       const reg = registryWithSummaryGuard();
       const id = await createTask("executing");
-      const badSummary = { ...validSummary, shipped: ["x".repeat(121)] };
+      const badSummary = { ...validSummary, shipped: ["x".repeat(hardCap(SHIPPED_CHAR_CAP) + 1)] };
       const error = await callTransition("apply", id, "merged", reg, { summary: badSummary }).catch(
         (e: unknown) => e,
       );

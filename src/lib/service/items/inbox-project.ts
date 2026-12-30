@@ -49,7 +49,6 @@ import type { ServiceContext } from "../context";
 import { ensureAreaRaw } from "./ensure-area-raw";
 import { callerEventActor } from "./event-attribution";
 import { setItemAreas } from "./item-areas";
-import { assertOriginResolved } from "./create-core";
 import { resolveSessionDefaults } from "./session-defaults";
 import { appendEvent } from "@/lib/events";
 import { InternalError, NotFoundError } from "../errors";
@@ -98,8 +97,8 @@ export async function resolveInboxProject(
 
   // Only reached when the inbox has to be minted, so the session read costs
   // nothing on the overwhelmingly common path where it already exists.
-  const resolvedOrigin = await resolveSessionDefaults(ctx, origin);
-  assertOriginResolved(resolvedOrigin);
+  const declared = await resolveSessionDefaults(ctx, origin);
+  const resolvedOrigin = { ...declared, originType: declared.originType ?? "auto" };
 
   // The same existence check `insertItem` runs, for the same reason: a
   // person is validated whether it was typed into the call or inherited from

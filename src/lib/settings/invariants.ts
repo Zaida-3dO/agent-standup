@@ -149,6 +149,7 @@ export function checkNoCredentialShapedKey(declarations: Declarations): Violatio
  */
 export const KEY_PREFIXES: Readonly<Record<string, string>> = {
   items: "Items",
+  tidy: "Items",
   agents: "Agents",
   liveness: "Liveness",
   dispatch: "Dispatch",

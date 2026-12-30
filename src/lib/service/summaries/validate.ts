@@ -314,6 +314,14 @@ export interface SummaryCandidate {
  */
 export type SummaryTargetState = string | undefined;
 
+/**
+ * The length actually refused. Text a little over its cap is kept whole
+ * rather than bounced back to lose a few words; past this it is refused.
+ */
+export function hardCap(cap: number): number {
+  return cap + Math.floor(cap * 0.15);
+}
+
 function pushIfTooLong(
   issues: SummaryValidationIssue[],
   field: string,
@@ -321,7 +329,7 @@ function pushIfTooLong(
   value: string,
   cap: number,
 ): void {
-  if (value.length > cap) {
+  if (value.length > hardCap(cap)) {
     const label = index === undefined ? field : `${field}[${index}]`;
     // State the overage, not just the two numbers. A caller who is over by a
     // single character needs an instruction, not arithmetic: "1 over" says
@@ -333,7 +341,7 @@ function pushIfTooLong(
       rule: "max_length",
       message:
         `${label} is ${value.length} characters, ${over} over the ${cap}-character cap. ` +
-        `Remove at least ${over} character${over === 1 ? "" : "s"} and resubmit — it will ` +
+        `Remove at least ${over} characters and resubmit — it will ` +
         `not be truncated for you.`,
     });
   }
@@ -751,7 +759,8 @@ export function findJargonHits(
       });
     }
   }
-  if (CROSS_REFERENCE.test(text)) {
+  // `how_verified` is the evidence line, where a commit or PR number is the point.
+  if (field !== "how_verified" && CROSS_REFERENCE.test(text)) {
     issues.push({
       field,
       rule: "jargon",

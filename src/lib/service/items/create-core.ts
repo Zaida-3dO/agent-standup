@@ -81,11 +81,9 @@ export const commonCreateShape = {
    * `area` and `areas` are the same field in two spellings. One area is the
    * overwhelmingly common case, so making every caller wrap a single label
    * in a list would be friction with no benefit; an item that genuinely
-   * spans several says so with `areas`. **Exactly one of the two is
-   * required.** Supplying both is refused rather than resolved by
-   * precedence, so a caller that sets them to different values finds out
-   * instead of silently getting whichever the implementation happened to
-   * prefer.
+   * spans several says so with `areas`. A task or subtask that names
+   * neither inherits its parent's. Two that disagree are refused rather
+   * than resolved by precedence.
    */
   area: z.string().trim().min(1).optional(),
   /** Every area this item belongs to, **primary first** — see `area`. */
@@ -94,15 +92,9 @@ export const commonCreateShape = {
   repo: z.string().min(1).optional(),
   priority: z.enum(["P0", "P1", "P2", "P3"]).default("P2"),
   /**
-   * Where this item came from. Optional in the schema, still required in
-   * practice — a session that declared a person at registration supplies it
-   * (MILESTONES.md #111, `session-defaults.ts`), and a call that neither
-   * names it nor inherits it is refused by `assertOriginResolved` below.
-   *
-   * Optional here rather than required because Zod validates before the
-   * transaction opens, and what a session declared is a database fact this
-   * schema cannot see. Made required, the field could never be inherited:
-   * the parse would refuse the call before anything could resolve it.
+   * Where this item came from. Omitted, it is taken from the calling
+   * session's declaration, then the parent item, then `auto` — see
+   * `resolveOrigin`.
    */
   originType: z.enum(["person", "source", "auto"]).optional(),
   originPersonId: z.string().min(1).optional(),
@@ -173,55 +165,16 @@ export const commonCreateShape = {
 } as const;
 
 /**
- * The cross-field rule every create shares: a person origin names a person.
- *
- * Exported as a check plus its options rather than as a pre-refined object
- * so each operation applies it *after* adding its own parent field. Refining
- * first and extending afterwards is not available — `.refine()` returns a
- * `ZodEffects`, which has no `.extend()` — and the ordering matters for more
- * than convenience: `.strict()` has to sit on the object that already has
- * every field, or the operation's own parent field is the unrecognised key.
- *
- * **It passes when `originType` is absent**, and that is the half worth
- * stating. An omitted origin is not a violation of *this* rule — it is a
- * field that may still be resolved from the session's declaration
- * (`session-defaults.ts`), and refusing it here would refuse it before the
- * resolution that answers it. What this rule still catches at parse time is
- * the genuine contradiction: a caller that says `person` and names nobody,
- * where no declaration is involved. The remaining case — nothing named and
- * nothing declared — is refused by `assertOriginResolved`, after the
- * resolution has had its chance.
+ * The conditional requirements, for `describe_tool`: the fields the schema
+ * calls optional that some calls cannot do without.
  */
-export const originPersonCheck = (value: {
-  originType?: string;
-  originPersonId?: string;
-}): boolean => value.originType !== "person" || value.originPersonId !== undefined;
-
-/** The message and field path `originPersonCheck` fails with. */
-export const originPersonMessage = {
-  message: "originPersonId is required when originType is person",
-  path: ["originPersonId"],
-};
-
-/**
- * The other cross-field rule every create shares: exactly one of `area` and
- * `areas` (see `commonCreateShape.area`).
- *
- * A check rather than a `z.union` of two object shapes, for the same reason
- * `originPersonCheck` is one: each operation adds its own parent field and
- * applies `.strict()` itself, and a union would have to be rebuilt per
- * operation rather than extended. `!==` over the two `undefined` tests is
- * exclusive-or written plainly — it refuses neither-supplied and
- * both-supplied with the one expression.
- */
-export const areaSpellingCheck = (value: { area?: string; areas?: string[] }): boolean =>
-  (value.area === undefined) !== (value.areas === undefined);
-
-/** The message and field path `areaSpellingCheck` fails with. */
-export const areaSpellingMessage = {
-  message: "exactly one of area or areas is required",
-  path: ["areas"],
-};
+export const COMMON_CREATE_CONDITIONALLY_REQUIRED: Readonly<Record<string, string>> = Object.freeze(
+  {
+    area: "required (or areas) on a project; a task or subtask inherits its parent's",
+    originPersonId:
+      "required when originType is person and neither the session nor a parent names one",
+  },
+);
 
 /**
  * The rules every create enforces that its schema cannot state — what
@@ -240,67 +193,31 @@ export const areaSpellingMessage = {
  * entry are the paths the corresponding refusal carries, so a caller that
  * has been refused can match the rule to the rejection without reading prose.
  */
-/**
- * The origin triple's conditional requirements, for `describe_tool`.
- *
- * Declared beside `COMMON_CREATE_RULES` and spread into the same four create
- * contracts, so the marker on the field and the rule explaining it cannot
- * drift apart or be added to one create and forgotten on another.
- *
- * These are exactly the fields whose requirement the schema cannot state.
- * `originType` is `.optional()` because it may be inherited from the calling
- * session's registration — a database fact the parse cannot see — and
- * `originPersonId` becomes mandatory only once `originType` *resolves* to
- * `person`, which likewise happens after the parse and may be the result of
- * inheritance rather than anything in the call.
- */
-export const COMMON_CREATE_CONDITIONALLY_REQUIRED: Readonly<Record<string, string>> = Object.freeze(
-  {
-    originType:
-      "required unless the calling session registered with a personId, which declares a person origin it inherits on every create",
-    originPersonId:
-      "required once originType resolves to person, including when that person was inherited from the session rather than named here",
-  },
-);
-
 export const COMMON_CREATE_RULES = [
   {
     fields: ["originType", "originPersonId", "driveMode"],
     rule:
-      "`originType` reads as optional in the schema and is required in practice: a session " +
-      "that registered with a `personId` declares a person origin once and inherits it — " +
-      "`originType`, `originPersonId` and `driveMode` — on every later create, while a " +
-      "session that declared nothing must name `originType` per call. An explicit value " +
-      "always wins over the declaration. JSON Schema can express neither the inheritance nor " +
-      "the requirement, so the field is advertised as optional — but it carries a " +
-      "`conditionallyRequired` note saying so on the field itself, rather than leaving the " +
-      "schema and this rule to contradict each other.",
-  },
-  {
-    fields: ["originPersonId"],
-    rule:
-      "`originPersonId` is required when `originType` resolves to `person`, and must name an " +
-      "existing person — including when the person was inherited from the session rather than " +
-      "named in the call.",
+      "Omit the origin unless it differs: it comes from the calling session's declared " +
+      "`personId`, else from the parent item, else it is `auto`. An explicit value always wins. " +
+      "`originPersonId` must name an existing person (an id or an exact display name), and is " +
+      "needed when `originType` is `person` and neither the session nor a parent names one.",
   },
   {
     fields: ["area", "areas"],
     rule:
-      "Exactly one of `area` and `areas` is required. Supplying both is refused rather than " +
-      "resolved by precedence, so two different values are never silently reconciled.",
+      "A task or subtask with neither inherits its parent's areas; a project must name one. " +
+      "Both may be sent when `areas` includes `area`, which is then the primary.",
   },
   {
     fields: ["repo"],
     rule:
-      "`repo` must name an existing, non-archived row in the Repo table — repos are deliberate-create " +
-      "only and are never auto-created from this field. An id naming an archived repo is refused the " +
-      "same as one that never existed. The schema cannot enumerate valid ids because the set is a " +
-      "database table, not a fixed list, so a refusal for an unrecognised `repo` names the valid ids " +
-      "itself (closest matches to what you sent first, capped, with a count of the rest) — the refusal " +
-      "is the enumeration. From MCP: `get_board` shows `repo` by default, and `list_items` shows it " +
-      "with `full: true`, so the ids already in play are visible on the items you can already list — " +
-      "there is no operation that enumerates the Repo table itself from MCP. The direct enumeration is " +
-      "`list_repos` [http/cli], for HTTP/CLI callers only.",
+      "A task or subtask with no `repo` inherits its parent's. `repo` must name an existing, " +
+      "non-archived row in the Repo table (its id, or an exact display name) — repos are " +
+      "deliberate-create only and are never auto-created from this field. An archived repo is " +
+      "refused the same as one that never existed, and the refusal itself lists the valid ids " +
+      "(closest matches first). From MCP: `get_board` shows `repo` by default, and `list_items` " +
+      "shows it with `full: true`; there is no operation that enumerates the Repo table from MCP. " +
+      "The direct enumeration is `list_repos` [http/cli], for HTTP/CLI callers only.",
   },
   {
     fields: ["headline"],
@@ -317,63 +234,6 @@ export const COMMON_CREATE_RULES = [
 
 /** The parsed common fields, as every create operation's handler receives them. */
 export type CommonCreateInput = z.infer<z.ZodObject<typeof commonCreateShape>>;
-
-/**
- * Refuses a create whose `originType` neither the caller named nor the
- * session's declaration answered — MILESTONES.md #111.
- *
- * The one refusal that moved out of the schema. It has to run after
- * `resolveSessionDefaults`, because before that a missing `originType` is
- * not yet knowably missing: a session with a declared person supplies it,
- * and refusing at parse time would refuse exactly the callers the row exists
- * to relieve.
- *
- * `invalid_input` rather than a guard rejection, deliberately. The field is
- * missing from the call — the same class of problem as any other absent
- * required field, and the same class the schema would have reported had it
- * been able to see the answer. A caller matching on `invalid_input` for
- * "I left something out" should not have to learn a second code for the one
- * required field whose answer arrives late.
- *
- * The message names the way out that costs nothing per call, because the
- * caller most likely to hit this is one making many creates in a row.
- *
- * ── Why it names the whole origin triple in one refusal ─────────────────
- *
- * It used to refuse `originType` alone, and a caller that fixed it by
- * sending `originType: "person"` was then refused a second time for
- * `originPersonId`. Two round trips for one fixable mistake — and avoidably
- * so, because `originPersonId`'s requirement is *fully determined* by the
- * answer to the first refusal. At the moment the first message is written,
- * "and `person` will also need `originPersonId`" is already known.
- *
- * So the refusal states the consequence of each choice it offers rather than
- * leaving the caller to discover it by picking one. This is the same
- * standard the rest of this file's refusals hold to — name the field, name
- * what to pass — extended to the field the answer will require next.
- *
- * It deliberately does not go further and refuse a *supplied* `person` with
- * no `originPersonId`: that contradiction is caught at parse time by the
- * shared refinement (see `originPersonCheck` above), which is earlier and
- * names the field already. This function's job is only the case the parse
- * could not see.
- */
-export function assertOriginResolved(input: {
-  originType?: string;
-  originPersonId?: string;
-}): asserts input is { originType: string; originPersonId?: string } {
-  if (input.originType !== undefined) return;
-  throw new InvalidInputError(
-    "originType is required — pass person, source or auto. A session that registered with a " +
-      "personId inherits a person origin on every later create and need not send this field; " +
-      "reaching this message means no such declaration was found for the calling session, so " +
-      "name originType in the call or register with a personId. If you choose `person`, send " +
-      "`originPersonId` naming an existing person in the same call — it is required whenever " +
-      "originType resolves to person, and sending it now avoids a second refusal. `source` and " +
-      "`auto` need no companion field.",
-    { fields: ["originType", "originPersonId"] },
-  );
-}
 
 const MERGE_AUTHORITY_TO_DB: Record<
   string,
@@ -588,6 +448,133 @@ export function toCreatedWriteRecord(record: CreatedItem): CreatedWriteRecord {
   };
 }
 
+/** What a child takes from its parent when the call does not say. */
+interface ParentDefaults {
+  readonly originType: "person" | "source" | "auto";
+  readonly repo: string | null;
+  readonly areas: readonly string[];
+  /** The person named on the parent, or on its nearest ancestor that names one. */
+  readonly person: string | undefined;
+}
+
+async function readParentDefaults(
+  ctx: ServiceContext,
+  parentId: string,
+): Promise<ParentDefaults | undefined> {
+  const rows = await ctx.db.$queryRawUnsafe<
+    {
+      id: string;
+      originType: ParentDefaults["originType"];
+      originPersonId: string | null;
+      repo: string | null;
+      area: string;
+    }[]
+  >(
+    `WITH RECURSIVE chain AS (
+       SELECT i.*, 0 AS "up" FROM "Item" i WHERE i."id" = $1
+       UNION ALL
+       SELECT p.*, c."up" + 1 FROM "Item" p JOIN chain c ON p."id" = c."parentId"
+     )
+     SELECT "id", "originType"::text AS "originType", "originPersonId", "repo", "area"
+       FROM chain ORDER BY "up"`,
+    parentId,
+  );
+  const parent = rows[0];
+  if (!parent) return undefined;
+  const extra = await ctx.db.$queryRawUnsafe<{ areaId: string }[]>(
+    `SELECT "areaId" FROM "ItemArea" WHERE "itemId" = $1 AND "areaId" <> $2 ORDER BY "areaId"`,
+    parent.id,
+    parent.area,
+  );
+  return {
+    originType: parent.originType,
+    repo: parent.repo,
+    areas: [parent.area, ...extra.map((row) => row.areaId)],
+    person: rows.find((row) => row.originPersonId !== null)?.originPersonId ?? undefined,
+  };
+}
+
+/**
+ * The repo row a create names, by id or by an exact display name, or the
+ * parent's when it names none.
+ */
+async function resolveRepo(
+  ctx: ServiceContext,
+  named: string | undefined,
+  inherited: string | null,
+): Promise<{ id: string; needsVisualReview: boolean } | null> {
+  const wanted = named ?? inherited;
+  if (wanted === null) return null;
+  const rows = await ctx.db.$queryRawUnsafe<{ id: string; needsVisualReview: boolean }[]>(
+    `SELECT "id", "needsVisualReview" FROM "Repo"
+      WHERE "archivedAt" IS NULL AND (lower("id") = lower($1) OR lower("displayName") = lower($1))
+      ORDER BY ("id" = $1) DESC`,
+    wanted,
+  );
+  const row = rows[0];
+  // An exact id wins; otherwise the name has to identify one repo.
+  if (row && (row.id === wanted || rows.length === 1)) {
+    if (named === undefined) ctx.filled?.push(`repo: filled "${row.id}" from the parent`);
+    else if (row.id !== named) ctx.filled?.push(`repo: read "${named}" as "${row.id}"`);
+    return row;
+  }
+  // A parent on an archived repo passes nothing down.
+  if (named === undefined) return null;
+  throw new NotFoundError(await noSuchRepoMessage(ctx.db, named), { fields: ["repo"] });
+}
+
+/** An existing person's id, given their id or exact display name. */
+async function resolvePerson(ctx: ServiceContext, named: string): Promise<string> {
+  const rows = await ctx.db.$queryRawUnsafe<{ id: string }[]>(
+    `SELECT "id" FROM "Person"
+      WHERE "id" = $1 OR ("archivedAt" IS NULL AND lower("displayName") = lower($1))
+      ORDER BY ("id" = $1) DESC`,
+    named,
+  );
+  const row = rows[0];
+  if (!row || (row.id !== named && rows.length > 1)) {
+    throw new NotFoundError(`No such person: ${named}.`, { fields: ["originPersonId"] });
+  }
+  if (row.id !== named) ctx.filled?.push(`originPersonId: read "${named}" as "${row.id}"`);
+  return row.id;
+}
+
+/**
+ * The origin a create records: what the call says, then the session's
+ * declaration, then the parent's, then `auto`. A person origin takes the
+ * session's person, else the nearest one up the parent chain, and is refused
+ * when neither names one.
+ */
+async function resolveOrigin(
+  ctx: ServiceContext,
+  input: CommonCreateInput,
+  parent: ParentDefaults | undefined,
+) {
+  const declared = await resolveSessionDefaults(ctx, input);
+  if (input.originType === undefined && declared.originType !== undefined) {
+    ctx.filled?.push("originType: filled from the session's declared person");
+  }
+  const originType = declared.originType ?? parent?.originType ?? "auto";
+  if (declared.originType === undefined) {
+    ctx.filled?.push(`originType: filled "${originType}"${parent ? " from the parent" : ""}`);
+  }
+  if (originType !== "person") return { ...declared, originType };
+
+  let person = declared.originPersonId;
+  if (person === undefined && parent?.person !== undefined) {
+    person = parent.person;
+    ctx.filled?.push("originPersonId: filled from the parent");
+  }
+  if (person === undefined) {
+    throw new InvalidInputError(
+      "originPersonId is required when originType is person — neither this session's " +
+        "registration nor a parent item names one.",
+      { fields: ["originPersonId"] },
+    );
+  }
+  return { ...declared, originType, originPersonId: await resolvePerson(ctx, person) };
+}
+
 /**
  * Inserts the item and appends its create event.
  *
@@ -621,20 +608,10 @@ export async function insertItem(
     );
   }
 
-  // Session-declared defaults (MILESTONES.md #111), resolved here rather
-  // than in each of the four creates. This function is the one funnel every
-  // creation path passes through, so resolving here makes "every create
-  // inherits identically" true by construction — where four call sites
-  // would make it true by four operations continuing to agree, and a fifth
-  // create added later would inherit nothing until somebody noticed.
-  //
-  // Ordering matters and is the whole subtlety: the declaration is applied
-  // first, then what it could not answer is refused or defaulted. An
-  // `originType` still absent after this is genuinely absent, and a
-  // `driveMode` still absent means neither the caller nor the session had an
-  // opinion — which is the only case the item-level default should decide.
-  const resolved = await resolveSessionDefaults(ctx, input);
-  assertOriginResolved(resolved);
+  // Everything the call left out is resolved here, the one funnel every
+  // creation path passes through, so all of them fill alike.
+  const from = parent.id === null ? undefined : await readParentDefaults(ctx, parent.id);
+  const resolved = await resolveOrigin(ctx, input, from);
   const driveMode = resolved.driveMode ?? "autonomous";
 
   // `parent.depth` is `ancestorDepthOf`'s ancestor ROW COUNT, which is
@@ -659,67 +636,30 @@ export async function insertItem(
   //
   // Resolved before the insert so the whole call fails without writing an
   // item when an area is unusable (a label that normalises to empty).
-  // `input.areas ?? [input.area]` is safe against neither being supplied
-  // because `areaSpellingCheck` has already refused that case — and if it
-  // somehow reached here, `resolveAreasRaw` refuses an empty list rather
-  // than inventing an area.
-  const resolvedAreas = await resolveAreasRaw(ctx, input.areas ?? (input.area ? [input.area] : []));
+  if (input.area !== undefined && input.areas !== undefined) {
+    throw new InvalidInputError(
+      "Send area or areas, not both: they name different areas and neither is preferred.",
+      { fields: ["areas"] },
+    );
+  }
+  let areaNames = input.areas ?? (input.area === undefined ? undefined : [input.area]);
+  if (areaNames === undefined && from !== undefined) {
+    areaNames = [...from.areas];
+    ctx.filled?.push(`areas: filled ${areaNames.join(", ")} from the parent`);
+  }
+  if (areaNames === undefined) {
+    throw new InvalidInputError(
+      "A project has nothing to inherit from, so send area (or areas) naming where it belongs.",
+      { fields: ["areas"] },
+    );
+  }
+  const resolvedAreas = await resolveAreasRaw(ctx, areaNames);
   const resolvedArea = resolvedAreas[0]!;
 
-  // Also carries `needsVisualReview` (MILESTONES.md #126): the same
-  // lookup that already exists to validate `repo` is the natural place to
-  // read the value a create with no explicit `needsVisualReview` should
-  // inherit — one query serves both, rather than adding a second round
-  // trip purely for the inherited field.
-  let repoNeedsVisualReview = false;
-  if (input.repo) {
-    const repoRows = await ctx.db.$queryRawUnsafe<{ id: string; needsVisualReview: boolean }[]>(
-      `SELECT "id", "needsVisualReview" FROM "Repo" WHERE "id" = $1 AND "archivedAt" IS NULL`,
-      input.repo,
-    );
-    const repoRow = repoRows[0];
-    if (!repoRow) {
-      throw new NotFoundError(await noSuchRepoMessage(ctx.db, input.repo), { fields: ["repo"] });
-    }
-    repoNeedsVisualReview = repoRow.needsVisualReview;
-  }
-
   // Inheritance is a default, never a lock (MILESTONES.md #126): an
-  // explicit `true` or `false` from the caller always wins over whatever
-  // the repo says. Only an omitted field falls through to the repo's
-  // value, and to `false` when there is no repo at all.
-  const needsVisualReview = input.needsVisualReview ?? repoNeedsVisualReview;
-
-  // Checked against the resolved values, so a person inherited from the
-  // session is validated exactly as a person named in the call is. A
-  // declaration pointing at a person who has since been removed is a real
-  // possibility, and it should refuse here rather than write a dangling
-  // reference on the strength of having been declared rather than typed.
-  if (resolved.originType === "person" && resolved.originPersonId) {
-    const personRows = await ctx.db.$queryRawUnsafe<{ id: string }[]>(
-      `SELECT "id" FROM "Person" WHERE "id" = $1`,
-      resolved.originPersonId,
-    );
-    if (personRows.length === 0) {
-      throw new NotFoundError(`No such person: ${resolved.originPersonId}.`, {
-        fields: ["originPersonId"],
-      });
-    }
-  }
-
-  // The other half of `originPersonCheck`, re-asked after resolution. The
-  // parse-time refinement can only see what the caller sent, so a call that
-  // named `person` and left the session to supply who is legal at parse and
-  // must still be refused if the session declared nobody — otherwise it
-  // would insert a person-origin row with a null person, which is the exact
-  // state the refinement exists to make unrepresentable.
-  if (resolved.originType === "person" && resolved.originPersonId === undefined) {
-    throw new InvalidInputError(
-      "originPersonId is required when originType is person — this session declared no personId " +
-        "at registration, so there is none to inherit.",
-      { fields: ["originPersonId"] },
-    );
-  }
+  // explicit `true` or `false` from the caller wins over what the repo says.
+  const repo = await resolveRepo(ctx, input.repo, from?.repo ?? null);
+  const needsVisualReview = input.needsVisualReview ?? repo?.needsVisualReview ?? false;
 
   const mergeAuthority =
     MERGE_AUTHORITY_TO_DB[
@@ -751,7 +691,7 @@ export async function insertItem(
     resolved.originType,
     resolved.originPersonId ?? null,
     resolvedArea,
-    input.repo ?? null,
+    repo?.id ?? null,
     needsVisualReview,
     driveMode,
     mergeAuthority,

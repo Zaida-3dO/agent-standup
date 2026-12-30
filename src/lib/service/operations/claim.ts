@@ -177,19 +177,16 @@ export interface ClaimResult extends Assignment {
 
 /**
  * The machine to record on a claim: the one the call names, else the one
- * the session registered with (MILESTONES.md #111).
+ * the session registered with (MILESTONES.md #111), else that of its last
+ * claim.
  *
  * ── Why the session row rather than `ctx.caller.machine` ───────────────
  *
- * The proved machine would be the stronger source, and `register_session`
- * now prefers it (`../machine-identity.ts`). It is deliberately *not* used
- * here, because a claim's machine answers a different question than a
- * request's does: `Assignment.machine` records where the claimed work is
- * running, and an orchestrator on one machine may legitimately record a
- * claim for a subagent it spawned — the transport would prove the
- * orchestrator's machine and be wrong about the work. The session row is
- * the right fallback because it is that session's own declaration of where
- * it runs, which is exactly what the claim is asserting.
+ * `Assignment.machine` records where the claimed work is running, and an
+ * orchestrator on one machine may record a claim for a subagent it spawned:
+ * the machine its request proved would be wrong about that work. So the
+ * session's own declaration comes first, and the proved machine is used only
+ * when the caller is claiming for its own session.
  *
  * ── Why an unregistered session is refused rather than defaulted ────────
  *
@@ -210,7 +207,19 @@ async function resolveClaimMachine(
     `SELECT "machine" FROM "Session" WHERE "id" = $1`,
     sessionId,
   );
-  const machine = rows[0]?.machine;
+  let machine = rows[0]?.machine;
+  if (machine === undefined) {
+    // Unregistered: this session's last claim says where it runs, else the
+    // machine the request proved, if the caller is that session.
+    const earlier = await ctx.db.$queryRawUnsafe<{ machine: string }[]>(
+      `SELECT "machine" FROM "Assignment" WHERE "sessionId" = $1
+        ORDER BY "claimedAt" DESC LIMIT 1`,
+      sessionId,
+    );
+    const own = sessionId === ctx.caller.sessionId ? ctx.caller.machine : undefined;
+    machine = earlier[0]?.machine ?? own;
+    if (machine !== undefined) ctx.filled?.push(`machine: filled "${machine}"`);
+  }
   if (machine === undefined) {
     throw new InvalidInputError(
       `This claim omitted \`machine\` and session ${sessionId} has not ` +
@@ -288,7 +297,7 @@ export const claim = defineOperation({
     rules: [
       {
         fields: ["leaseKey"],
-        rule: "IDENTITY IS ONE FIELD NOW. `leaseKey` carries `rootSessionId`, `sessionId`, `holderType` and `holderId` together, and a claim stating NEITHER a `leaseKey` nor that set of legacy fields is REFUSED rather than defaulted. A key comes from a claim response — that is the only call that issues one, since a key names a holder and registering is not holding. If you were dispatched, ask the agent that dispatched you for its key, exactly as you would once have asked for its `rootSessionId`. If you are an orchestrator holding no key yet, make your first claim with the legacy fields and use the key it returns from then on.",
+        rule: "IDENTITY IS ONE FIELD NOW. `leaseKey` carries `rootSessionId`, `sessionId`, `holderType` and `holderId` together, and a claim stating NEITHER a `leaseKey` nor a session is REFUSED. With a session and no key, `holderId` defaults to the session id and `holderType` to `agent`; a `holderId` that is not the session id needs its `holderType` stated. A key comes from a claim response — that is the only call that issues one, since a key names a holder and registering is not holding. If you were dispatched, ask the agent that dispatched you for its key, exactly as you would once have asked for its `rootSessionId`. If you are an orchestrator holding no key yet, make your first claim with the legacy fields and use the key it returns from then on.",
       },
       {
         fields: ["rootSessionId", "sessionId", "holderType", "holderId"],
@@ -331,7 +340,7 @@ export const claim = defineOperation({
       },
       {
         fields: ["machine", "sessionId"],
-        rule: "`machine` is optional only for a session that has already registered: it is inherited from `Session.machine`. An UNREGISTERED session omitting it is refused by name rather than having a machine guessed for it — either register the session first with `session` action register, or pass `machine` on this call.",
+        rule: "`machine` is optional only for a session that has already registered: it is inherited from `Session.machine`. An UNREGISTERED session omitting it gets the machine of its last claim, else, when claiming for itself, the one the request authenticated as; with neither it is refused — register with `session` action register, or pass `machine`.",
       },
     ],
     example: {

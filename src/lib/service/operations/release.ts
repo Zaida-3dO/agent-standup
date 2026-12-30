@@ -21,6 +21,9 @@ const inputSchema = z
   .object({
     itemId: z.string().min(1),
     sessionId: z.string().min(1),
+    /** Never needed. One that is sent has to match the claim being released. */
+    holderType: z.string().min(1).optional(),
+    holderId: z.string().min(1).optional(),
   })
   .strict();
 
@@ -39,6 +42,10 @@ export const release = defineOperation({
   contract: {
     rules: [
       assignmentRequiredRule("a release"),
+      {
+        fields: ["holderType", "holderId"],
+        rule: "`holderType` and `holderId` are not needed. Sent anyway, they must match your own live claim, or nothing is released.",
+      },
       {
         fields: ["itemId", "sessionId"],
         rule: 'A session can only give up its OWN live row, which is why this takes an item plus your session rather than an assignment id. To end somebody else\'s hold you want `ownership` with `action: "takeover"`, which carries its own guards — and it frees the holder without assigning the item to you, so it is not a way to do both in one call.',
@@ -116,6 +123,20 @@ export const release = defineOperation({
         details: { refusalCase: refusal.case },
       });
     }
+
+    // A release naming another holder was meant for their claim, so this one
+    // is not given up in its place.
+    const sent = (["holderType", "holderId"] as const).filter((f) => input[f] !== undefined);
+    const others = sent.filter((f) => input[f] !== live[f]);
+    if (others.length > 0) {
+      throw new ConflictError(
+        `Nothing was released: your claim on this item is held as ${live.holderType} ` +
+          `${live.holderId}, which is not what this call names. A release gives up only your ` +
+          `own claim; to end somebody else's, use \`ownership\` with \`action: "takeover"\`.`,
+        { fields: others },
+      );
+    }
+    for (const field of sent) ctx.filled?.push(`${field}: not used`);
 
     const released = await ctx.db.$queryRawUnsafe<Assignment[]>(
       `UPDATE "Assignment" SET "releasedAt" = CURRENT_TIMESTAMP

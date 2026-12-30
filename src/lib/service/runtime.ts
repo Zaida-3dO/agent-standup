@@ -9,6 +9,7 @@
 // cannot be implemented inside one adapter and missing from another.
 import type { z } from "zod";
 import { toServiceError, NotFoundError } from "./errors";
+import { normaliseInput } from "./normalise";
 import { invalidInputFromIssues } from "./shape-refusal";
 export type { ShapeFinding } from "./shape-refusal";
 import { faultContext } from "./fault-context";
@@ -292,7 +293,13 @@ export class ServiceRuntime {
       );
     }
 
-    const parsed = operation.input.safeParse(input);
+    // The one normalising step (`normalise.ts`): a clear call in the wrong
+    // spelling or slot is put right before the schema sees it, and
+    // `filled` says what was done.
+    const normalised = normaliseInput(operation.name, input, rawCaller);
+    const filled = normalised.filled;
+
+    const parsed = operation.input.safeParse(normalised.input);
     if (!parsed.success) {
       // The same conversion a facade operation applies to a delegate's
       // schema (`shape-refusal.ts`). Shared so a caller cannot tell whether
@@ -390,6 +397,7 @@ export class ServiceRuntime {
           settings,
           caller,
           operation: operation.name,
+          filled,
         };
         const output = await operation.handler(ctx, parsed.data as never);
         // Step 4b — the producer for the service-delivery channel
@@ -463,7 +471,7 @@ export class ServiceRuntime {
     // nudge into a failed read. The payload is small and bounded, but
     // "small" is not an argument for measuring it, and the ordering makes
     // the question moot rather than merely unlikely.
-    return this.#deliverInterventions(result, caller, produced);
+    return this.#deliverInterventions(withFilled(result, filled), caller, produced);
   }
 
   /**
@@ -568,6 +576,16 @@ export class ServiceRuntime {
       return result;
     }
   }
+}
+
+/**
+ * The result, saying which values were filled in or left unused. Untouched
+ * when the call needed nothing, and when the result is not a plain object.
+ */
+function withFilled(result: unknown, filled: readonly string[]): unknown {
+  if (filled.length === 0) return result;
+  if (typeof result !== "object" || result === null || Array.isArray(result)) return result;
+  return { ...result, filled: [...new Set(filled)] };
 }
 
 /**

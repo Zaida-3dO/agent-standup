@@ -221,23 +221,59 @@ describeIfDb("session-declared defaults on the real creation path", () => {
     }
   });
 
-  // The behaviour for everyone who has not declared anything must be exactly
-  // what it was. Fails if `originType` stops being required once it became
-  // optional in the schema — the refusal is the only thing keeping it so.
-  it("still requires originType from a session that declared nothing", async () => {
-    await register("session-bare", {});
+  // A session that declared nothing has no person to inherit, and a project
+  // has no parent: the origin is `auto`, and the response says it was filled.
+  it.each([
+    ["a session that declared nothing", "session-bare"],
+    ["no session at all", undefined],
+  ])("fills originType auto for %s, and says so", async (_label, session) => {
+    if (session) await register(session, {});
 
-    const rejection = await rejectionAs("session-bare", "create_project", base("Bare project"));
-    expect(rejection.code).toBe("invalid_input");
-    expect(rejection.fields).toContain("originType");
+    const project = await callAs<Created & { originType: string; filled: string[] }>(
+      session,
+      "create_project",
+      base(`Bare project ${session ?? "none"}`),
+    );
+    expect(project.originType).toBe("auto");
+    expect(project.filled).toContain('originType: filled "auto"');
   });
 
-  // Same, for a caller with no session at all — a script, a test, an
-  // in-process call.
-  it("still requires originType when there is no session", async () => {
-    const rejection = await rejectionAs(undefined, "create_project", base("Sessionless"));
-    expect(rejection.code).toBe("invalid_input");
-    expect(rejection.fields).toContain("originType");
+  // A task says only what differs from its project.
+  it("inherits area and origin from the parent, and says so", async () => {
+    const project = await callAs<Created>(undefined, "create_project", {
+      ...base("A project with two areas"),
+      area: undefined,
+      areas: ["web", "infra"],
+      originType: "source",
+    });
+    const task = await callAs<Created & { areas: string[]; originType: string; filled: string[] }>(
+      undefined,
+      "create_work",
+      { projectId: project.id, title: "Inherits", body: "b" },
+    );
+    expect(task.areas).toEqual(["web", "infra"]);
+    expect(task.originType).toBe("source");
+    expect(task.filled).toContain('type: filled "task" from projectId');
+    expect(task.filled).toContain("areas: filled web, infra from the parent");
+  });
+
+  it("takes the nearest person named up the parent chain", async () => {
+    await prisma.person.create({ data: { id: "person-near", displayName: "Person Near" } });
+    const project = await callAs<Created>(undefined, "create_project", {
+      ...base("One person's project"),
+      originType: "person",
+      originPersonId: "person-a",
+    });
+    const task = await callAs<Created>(undefined, "create_task", {
+      ...base("Another person's task"),
+      projectId: project.id,
+      originPersonId: "person-near",
+    });
+    const subtask = await callAs<Created>(undefined, "create_subtask", {
+      ...base("Says nobody"),
+      taskId: task.id,
+    });
+    expect(subtask.originPersonId).toBe("person-near");
   });
 
   // Fails if `driveMode` is given a schema `.default("autonomous")` again:

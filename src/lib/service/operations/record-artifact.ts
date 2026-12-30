@@ -353,6 +353,13 @@ export interface RecordedArtifact {
 /** The kinds that are a review of something, and so are the kinds a verdict belongs on. */
 const REVIEW_KINDS: ReadonlySet<string> = new Set(["plan_review", "code_review", "visual_review"]);
 
+/** The kinds whose meaning is who decided, so the decider is stated or held. */
+const DECISION_KINDS: ReadonlySet<string> = new Set([
+  MERGE_APPROVAL_KIND,
+  MERGE_OVERRIDE_KIND,
+  REVIEW_EVIDENCE_OVERRIDE_KIND,
+]);
+
 interface LiveAssignmentRow {
   id: string;
   holderType: "person" | "agent";
@@ -382,26 +389,54 @@ async function resolveCreator(
   createdById: string;
   assignmentId: string | null;
 }> {
+  const sessionId = input.sessionId ?? ctx.caller.sessionId;
   let assignment: LiveAssignmentRow | undefined;
-  if (input.sessionId) {
+  if (sessionId) {
     const rows = await ctx.db.$queryRawUnsafe<LiveAssignmentRow[]>(
       `SELECT "id", "holderType", "holderId" FROM "Assignment"
         WHERE "itemId" = $1 AND "sessionId" = $2 AND "releasedAt" IS NULL
         LIMIT 1`,
       input.itemId,
-      input.sessionId,
+      sessionId,
     );
     assignment = rows[0];
   }
 
-  const createdByType = input.createdByType ?? assignment?.holderType;
-  const createdById = input.createdById ?? assignment?.holderId;
+  let createdByType = input.createdByType;
+  // An id given without a type may be a person's, whoever holds the claim.
+  if (!createdByType && input.createdById && !DECISION_KINDS.has(input.artifactKind)) {
+    const people = await ctx.db.$queryRawUnsafe<{ id: string }[]>(
+      `SELECT "id" FROM "Person" WHERE "id" = $1`,
+      input.createdById,
+    );
+    createdByType = people.length > 0 ? "person" : (assignment?.holderType ?? "agent");
+    ctx.filled?.push(`createdByType: filled "${createdByType}" from createdById`);
+  }
+  createdByType ??= assignment?.holderType;
+  let createdById = input.createdById ?? assignment?.holderId;
+
+  // Ordinary evidence is credited to the agent making the call. The kinds
+  // that are a decision to let something through are never derived.
+  if ((!createdByType || !createdById) && !DECISION_KINDS.has(input.artifactKind)) {
+    if (createdByType !== "person") {
+      let agent = sessionId;
+      if (!agent) {
+        const live = await ctx.db.$queryRawUnsafe<{ holderId: string }[]>(
+          `SELECT "holderId" FROM "Assignment"
+            WHERE "itemId" = $1 AND "releasedAt" IS NULL AND "holderType" = 'agent'::"HolderType"`,
+          input.itemId,
+        );
+        if (live.length === 1) agent = live[0]!.holderId;
+      }
+      if (agent) {
+        createdByType = "agent";
+        createdById = createdById ?? agent;
+        ctx.filled?.push(`createdBy: filled agent ${createdById}`);
+      }
+    }
+  }
 
   if (!createdByType || !createdById) {
-    // Deliberately a refusal rather than a default. `created_by_type` is a
-    // merge-gate input, and a default of `agent` would quietly under-credit a
-    // person's review while a default of `person` would let an agent's review
-    // satisfy the one clause that exists to require a human.
     throw new InvalidInputError(
       "An artifact must record who produced it — pass createdByType and createdById, " +
         "or a sessionId that holds a live assignment on the item.",

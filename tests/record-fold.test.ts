@@ -368,23 +368,62 @@ describeIfDb("record, against Postgres", () => {
       expect(refusal.fields).toContain("action");
     });
 
-    it("refuses `kind` — the name that means something else on another tool", async () => {
-      // The rename this fold depends on, asserted from the outside. `kind`
-      // is `loop`'s field, and accepting it here would be the collision the
-      // rename removed. Asserted on the message because an unrecognised key
-      // is reported with an empty path.
+    it("reads the slips agents make, keeps what they sent, and says what it did", async () => {
       const item = await makeItem();
-      const refusal = await refusalFrom(
-        runtime.call("record", {
-          action: "artifact",
-          itemId: item.id,
-          kind: "plan",
-          createdByType: "agent",
-          createdById: "builder-a",
-        }),
-      );
+      const call = async (input: Record<string, unknown>) =>
+        (await runtime.call("record", { itemId: item.id, ...input })) as {
+          verdict?: string;
+          filled?: string[];
+        };
+
+      const artifact = await call({
+        action: "artifact",
+        kind: "code-review",
+        verdict: "changes-required",
+        headline: "Two faults in the retry path",
+        createdByType: "session",
+        createdById: "builder-a",
+      });
+      expect(artifact.verdict).toBe("changes_required");
+      expect(artifact.filled?.join("\n")).toContain("kind: read as artifactKind");
+
+      const remark = await call({
+        action: "note",
+        headline: "The lookup is the fault",
+        body: "Not the schema.",
+        createdByType: "agent",
+        createdById: "builder-a",
+      });
+      const stored = await prisma.event.findFirstOrThrow({
+        where: { itemId: item.id, type: "note" },
+      });
+      expect(stored.body).toBe("The lookup is the fault\n\nNot the schema.");
+      expect(remark.filled).toContain("createdByType: read as actorType");
+
+      // Nothing states who: the calling session is credited.
+      const plan = await call({ artifactKind: "plan", sessionId: "session-plain" });
+      expect(plan.filled).toContain("createdBy: filled agent session-plain");
+
+      // A person's id without a type is a person, though an agent holds the item.
+      await registerSessions(prisma, ["session-holding"]);
+      await runtime.call("claim", {
+        itemId: item.id,
+        role: "builder",
+        holderType: "agent",
+        holderId: "builder-a",
+        sessionId: "session-holding",
+      });
+      await prisma.person.create({ data: { id: "user-a", displayName: "User A" } });
+      const theirs = await call({
+        artifactKind: "plan",
+        sessionId: "session-holding",
+        createdById: "user-a",
+      });
+      expect(theirs.filled).toContain('createdByType: filled "person" from createdById');
+
+      // A field that carries meaning is still refused rather than dropped.
+      const refusal = await refusalFrom(call({ action: "note", body: "x", verdict: "lgtm" }));
       expect(refusal.code).toBe("invalid_input");
-      expect(refusal.message).toContain("kind");
     });
   });
 });

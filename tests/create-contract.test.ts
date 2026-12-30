@@ -172,10 +172,10 @@ describe("the required fields the schema does not advertise", () => {
 
   it('never sends "person" as originType, which would need an originPersonId', () => {
     // A browser registers no session and so has no person to name. `person`
-    // without `originPersonId` fails `originPersonCheck` — proven here
-    // rather than asserted, so the reasoning is verified not just stated.
-    const body = { ...createRequestBody(draftFor("project")), originType: "person" };
-    expect(createProject.input.safeParse(body).success).toBe(false);
+    // without `originPersonId` is refused unless something names one.
+    for (const kind of CREATE_KIND_ORDER) {
+      expect(createRequestBody(draftFor(kind, { parent: "p" })).originType).not.toBe("person");
+    }
   });
 
   it("sends an empty body, because body is required and a three-field dialog has none", () => {
@@ -187,16 +187,10 @@ describe("the required fields the schema does not advertise", () => {
     expect(createProject.input.safeParse(withoutBody).success).toBe(false);
   });
 
-  it("sends area and never areas, because supplying both is refused", () => {
+  it("sends area and never areas, so the two cannot disagree", () => {
     const body = createRequestBody(draftFor("project"));
     expect(body.area).toBe("web");
     expect(body.areas).toBeUndefined();
-    // The XOR, proven: both spellings together is a refusal.
-    expect(createProject.input.safeParse({ ...body, areas: ["web"] }).success).toBe(false);
-    // And neither is too.
-    const withoutArea: Record<string, unknown> = { ...body };
-    delete withoutArea.area;
-    expect(createProject.input.safeParse(withoutArea).success).toBe(false);
   });
 
   it("trims the title and the area before sending", () => {

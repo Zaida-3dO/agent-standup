@@ -22,11 +22,9 @@
 // Three of them are required in a way the JSON schema does not advertise,
 // and each has been discovered in this repository by being refused:
 //
-//   * **`originType`** parses as `.optional()` but is enforced in the
-//     handler by `assertOriginResolved`, because a session that registered a
-//     person supplies it and Zod validates before the transaction can read
-//     that. So the schema cannot state it and a browser — which registers no
-//     session — must always send it. `"auto"` is the safe value.
+//   * **`originType`** and **`area`** may be omitted by a caller: the server
+//     takes them from the session or the parent. This dialog still sends
+//     both, so what a person picks on screen is what is stored.
 //   * **`body`** is `z.string()` with no `.optional()`. An omitted body is
 //     an `invalid_input` refusal, not a null column. A three-field dialog
 //     that collects no body must therefore send `""` deliberately.

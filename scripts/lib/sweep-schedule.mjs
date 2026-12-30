@@ -254,7 +254,12 @@ export function describeResult(result, { dryRun = false } = {}) {
   ].join(", ");
   const evicted = result?.evictedWhileRunning?.length ?? 0;
   const evictedNote = evicted > 0 ? `, ${evicted} evicted while still marked running` : "";
-  return `${dryRun ? "Dry run" : "Sweep"}: ${counts}${evictedNote}.`;
+  const tidy = result?.tidy;
+  const tidyNote = tidy
+    ? `, tidy ${tidy.changes.length} ${tidy.applied ? "changed" : "to change"} and ` +
+      `${tidy.proposals.length} to decide`
+    : "";
+  return `${dryRun ? "Dry run" : "Sweep"}: ${counts}${evictedNote}${tidyNote}.`;
 }
 
 /**

@@ -27,12 +27,10 @@ import { defineOperation } from "../operation";
 import type { ServiceContext } from "../context";
 import {
   ancestorDepthOf,
+  COMMON_CREATE_CONDITIONALLY_REQUIRED,
+  COMMON_CREATE_RULES,
   commonCreateShape,
   insertItem,
-  areaSpellingCheck,
-  areaSpellingMessage,
-  originPersonCheck,
-  originPersonMessage,
   toCreatedWriteRecord,
   type CommonCreateInput,
   type CreatedItem,
@@ -46,9 +44,7 @@ const inputSchema = z
     /** Null/omitted = a root project. This is the ambiguity the three explicit operations remove. */
     parentId: z.string().min(1).optional(),
   })
-  .strict()
-  .refine(originPersonCheck, originPersonMessage)
-  .refine(areaSpellingCheck, areaSpellingMessage);
+  .strict();
 
 export type CreateItemInput = z.infer<typeof inputSchema>;
 
@@ -70,23 +66,7 @@ export type CreateItemInput = z.infer<typeof inputSchema>;
  */
 const contract = {
   rules: [
-    {
-      fields: ["originType", "originPersonId", "driveMode"],
-      rule:
-        "`originType` reads as optional in the schema and is required in practice: a session " +
-        "that registered with a `personId` declares a person origin once and inherits it — " +
-        "`originType`, `originPersonId` and `driveMode` — on every later create, while a " +
-        "session that declared nothing must name `originType` per call. An explicit value " +
-        "always wins over the declaration. JSON Schema can express neither the inheritance " +
-        "nor the requirement, so neither appears in the advertised schema.",
-    },
-    {
-      fields: ["originPersonId", "originType"],
-      rule:
-        "`originPersonId` is required when `originType` is `person`, and must name an existing " +
-        "person. It is not required for `source` or `auto`. JSON Schema cannot express a " +
-        "conditionally-required field, so this does not appear in the advertised schema.",
-    },
+    ...COMMON_CREATE_RULES,
     {
       fields: ["parentId"],
       rule:
@@ -94,15 +74,9 @@ const contract = {
         "task, a task's id makes a subtask. `kind` is derived from that depth and is not a " +
         "field you send. A create that would exceed the configured `items.max_depth` is refused.",
     },
-    {
-      fields: ["repo"],
-      rule:
-        "`repo` must be the id of an existing, unarchived repo — repos are never created " +
-        "implicitly by naming one here. `area`, by contrast, is a free label and is created on " +
-        "first use, so the two fields behave differently despite looking alike.",
-    },
     TITLE_CONVENTION_CONTRACT_RULE,
   ],
+  conditionallyRequired: COMMON_CREATE_CONDITIONALLY_REQUIRED,
   example: {
     title: "Add a rate limit to the public endpoint",
     body: "The endpoint is unauthenticated and unbounded.",

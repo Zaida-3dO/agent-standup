@@ -134,10 +134,19 @@ describeIfDb("build status on an item's detail, against Postgres", () => {
       // word would otherwise get a row that reads as nothing at all, silently,
       // having been told the write succeeded.
       const itemId = await createTask();
-      for (const body of ["success", "green", "PASSING", "passed", "flaky"]) {
+      for (const body of ["green", "flaky"]) {
         const error = await recordFails({ itemId, artifactKind: "check_run", body });
         expect(error.code, body).toBe("invalid_input");
         expect(error.fields, body).toContain("body");
+      }
+    });
+
+    it("stores another spelling of a status as the status it names", async () => {
+      const itemId = await createTask();
+      for (const body of ["success", "PASSING", "passed"]) {
+        const artifact = await record({ itemId, artifactKind: "check_run", body });
+        const stored = await prisma.artifact.findUnique({ where: { id: artifact.id } });
+        expect(stored?.body, body).toBe("passing");
       }
     });
 

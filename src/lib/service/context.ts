@@ -87,4 +87,10 @@ export interface ServiceContext {
   readonly caller: Caller;
   /** The operation being run, for logging and event attribution. */
   readonly operation: string;
+  /**
+   * Values this call derived or left unused, one line each, returned to the
+   * caller as `filled`. An operation adds to it when it fills a value from a
+   * row it read; `normalise.ts` seeds it.
+   */
+  readonly filled?: string[];
 }
