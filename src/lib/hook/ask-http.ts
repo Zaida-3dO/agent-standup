@@ -43,6 +43,7 @@ import { readSessionStatus } from "./enforcement";
 import { readStopContext, readWindDownContext } from "./stop-catch";
 import { readNudgeContext } from "./nudge";
 import type { InterventionFinding } from "../interventions/types";
+import { hideSecrets } from "@/lib/telemetry/hide-secrets";
 
 /** The subset of `fetch` this adapter uses. Injected so tests need no network. */
 export type FetchLike = (
@@ -219,8 +220,8 @@ export function createHttpAsk({
           eventType: event.eventType,
           sessionId: event.sessionId,
           ...(event.tool === undefined ? {} : { tool: event.tool }),
-          ...(event.command === undefined ? {} : { command: event.command }),
-          ...(event.toolResult === undefined ? {} : { toolResult: event.toolResult }),
+          ...(event.command === undefined ? {} : { command: hideSecrets(event.command) }),
+          ...(event.toolResult === undefined ? {} : { toolResult: hideSecrets(event.toolResult) }),
         }),
         ...(signal === undefined ? {} : { signal }),
       });

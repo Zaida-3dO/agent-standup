@@ -34,6 +34,7 @@ import type { ServiceContext } from "../context";
 import { INTERVENTION_OUTCOMES } from "../../interventions/capture";
 import { MAX_CAPTURED_COMMAND } from "../../interventions/capture";
 import { scoreBlockedFirings } from "../telemetry/score-blocked-firings";
+import { hideSecrets } from "@/lib/telemetry/hide-secrets";
 
 const captureSchema = z
   .object({
@@ -177,9 +178,9 @@ export const recordIntervention = defineOperation({
         capture.level,
         capture.phase,
         capture.tool ?? null,
-        capture.command ?? null,
-        capture.message ?? null,
-        capture.overrideReason ?? null,
+        capture.command == null ? null : hideSecrets(capture.command),
+        capture.message == null ? null : hideSecrets(capture.message),
+        capture.overrideReason == null ? null : hideSecrets(capture.overrideReason),
       );
       const row = rows[0]!;
       recorded.push({ id: String(row.id), entryId: row.entry_id });

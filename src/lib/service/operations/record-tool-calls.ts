@@ -119,6 +119,7 @@ import {
   type RunOwner,
   type RunState,
 } from "../telemetry/runs";
+import { hideSecrets } from "@/lib/telemetry/hide-secrets";
 
 /**
  * The largest token count accepted, matching Postgres `integer`.
@@ -545,11 +546,11 @@ export const recordToolCalls = defineOperation({
       const tool = capText(call.tool, MAX_TOOL_CHARS);
       if (tool !== call.tool) truncatedFields += 1;
 
-      const rawCommand = call.command ?? null;
+      const rawCommand = call.command == null ? null : hideSecrets(call.command);
       const command = rawCommand === null ? null : capText(rawCommand, MAX_COMMAND_CHARS);
       if (command !== rawCommand) truncatedFields += 1;
 
-      const rawPaths = call.paths ?? [];
+      const rawPaths = (call.paths ?? []).map(hideSecrets);
       const paths = capPaths(rawPaths);
       // One count for the list, however many ways it was cut: a caller
       // acting on this number wants "is this payload too big", not a tally

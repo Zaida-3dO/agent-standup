@@ -31,6 +31,7 @@
 // path, a backfill and a test have different needs. `buildCaptures` is the
 // seam — whoever writes reads that value.
 
+import { hideSecrets } from "../telemetry/hide-secrets";
 import { isBlockingLevel, type InterventionFinding } from "./types";
 
 /** What an intervention did on the call it fired on. */
@@ -174,7 +175,9 @@ export function buildCaptures(
   context: CaptureContext,
 ): InterventionCapture[] {
   return findings.map((finding) => {
-    const command = context.command === undefined ? undefined : truncateCommand(context.command);
+    // Hidden before it is cut: half a key does not look like one.
+    const command =
+      context.command === undefined ? undefined : truncateCommand(hideSecrets(context.command));
     const outcome = outcomeFor(finding, context);
     // The reason rides only the rows it actually excused. Attaching it to
     // every row on the call would credit a reason to findings it did not
@@ -191,8 +194,10 @@ export function buildCaptures(
       phase: finding.phase,
       ...(context.tool === undefined ? {} : { tool: context.tool }),
       ...(command === undefined ? {} : { command }),
-      message: finding.messages.plain,
-      ...(overrideReason === undefined || overrideReason === "" ? {} : { overrideReason }),
+      message: hideSecrets(finding.messages.plain),
+      ...(overrideReason === undefined || overrideReason === ""
+        ? {}
+        : { overrideReason: hideSecrets(overrideReason) }),
     };
   });
 }

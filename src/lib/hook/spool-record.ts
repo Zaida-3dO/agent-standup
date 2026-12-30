@@ -52,6 +52,7 @@ import {
   capPaths as capPathList,
   capText,
 } from "@/lib/telemetry/contract";
+import { hideSecrets } from "@/lib/telemetry/hide-secrets";
 
 export {
   MAX_COMMAND_CHARS,
@@ -212,7 +213,7 @@ export function capPaths(value: unknown): readonly string[] | undefined {
     if (trimmed.length > 0) cleaned.push(trimmed);
   }
   if (cleaned.length === 0) return undefined;
-  return capPathList(cleaned);
+  return capPathList(cleaned.map(hideSecrets));
 }
 
 export interface BuildRecordOptions {
@@ -245,7 +246,8 @@ export function buildRecord(options: BuildRecordOptions): SpooledToolCall | unde
   const tool = label(event.tool, MAX_TOOL_CHARS);
   if (tool === undefined) return undefined;
 
-  const command = event.command === undefined ? undefined : label(event.command, MAX_COMMAND_CHARS);
+  const command =
+    event.command === undefined ? undefined : label(hideSecrets(event.command), MAX_COMMAND_CHARS);
   const paths = capPaths(options.paths);
   // `model` and `effort` are identifiers, so they share the tool name's
   // bound rather than having one invented for them — a vendor model ID is
