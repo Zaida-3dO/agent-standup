@@ -36,6 +36,9 @@ export interface UsageSnapshot {
   readonly usageWeekly?: number | null;
   /** When the reporter took it. */
   readonly takenAt: Date;
+  /** When each window resets, where the reporter knows. */
+  readonly resetsAt5h?: Date | null;
+  readonly resetsAtWeekly?: Date | null;
 }
 
 /** What a promotion did, so a caller can say so rather than guess. */
@@ -89,10 +92,26 @@ export async function promoteUsage(
     //
     // The WHERE is the ordering rule: write only when this snapshot is
     // newer than what is stored, or when nothing is stored at all.
+    //
+    // Each figure also keeps the time it was itself taken, because `usageAt`
+    // moves when either one does. A stored reset time that has passed by the
+    // time a newer figure arrives belongs to an earlier window and is cleared.
     const updated = await db.$executeRawUnsafe(
       `UPDATE "Account"
           SET "usage5h" = COALESCE($2, "usage5h"),
               "usageWeekly" = COALESCE($3, "usageWeekly"),
+              "usage5hAt" = CASE WHEN $2::numeric IS NULL THEN "usage5hAt" ELSE $4 END,
+              "usageWeeklyAt" = CASE WHEN $3::numeric IS NULL THEN "usageWeeklyAt" ELSE $4 END,
+              "usage5hResetsAt" = CASE
+                WHEN $2::numeric IS NULL THEN "usage5hResetsAt"
+                WHEN $5::timestamptz IS NOT NULL THEN $5::timestamptz
+                WHEN "usage5hResetsAt" > $4 THEN "usage5hResetsAt"
+              END,
+              "usageWeeklyResetsAt" = CASE
+                WHEN $3::numeric IS NULL THEN "usageWeeklyResetsAt"
+                WHEN $6::timestamptz IS NOT NULL THEN $6::timestamptz
+                WHEN "usageWeeklyResetsAt" > $4 THEN "usageWeeklyResetsAt"
+              END,
               "usageAt" = $4
         WHERE "id" = $1
           AND ("usageAt" IS NULL OR "usageAt" < $4)`,
@@ -100,6 +119,8 @@ export async function promoteUsage(
       has5h ? snapshot.usage5h : null,
       hasWeekly ? snapshot.usageWeekly : null,
       snapshot.takenAt,
+      snapshot.resetsAt5h ?? null,
+      snapshot.resetsAtWeekly ?? null,
     );
     if (updated > 0) written.push(row.accountId);
   }

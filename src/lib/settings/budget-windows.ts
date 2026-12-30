@@ -101,6 +101,18 @@ export type UsageReadingKey = z.infer<typeof usageReadingSchema>;
 export const DEFAULT_USAGE_READING: UsageReadingKey = "usage5h";
 
 /**
+ * When unspent allowance counts as about to expire unused: at most
+ * `withinHoursOfReset` hours remain in the window and less than `usageBelow`
+ * percent of it is spent. Not a fourth boundary: it changes no band.
+ */
+const surplusShape = z
+  .object({
+    withinHoursOfReset: z.number().positive(),
+    usageBelow: z.number().min(0).max(100),
+  })
+  .strict();
+
+/**
  * One window. `length` is what turns a `remaining` anchor and a per-hour
  * slope into a point on the same axis, so it is required rather than
  * inferred: without it "the final hour" has no location.
@@ -121,6 +133,8 @@ const windowShape = z
         stop: boundarySchema,
       })
       .strict(),
+    /** Absent means this window never reports surplus. */
+    surplus: surplusShape.optional(),
   })
   .strict();
 

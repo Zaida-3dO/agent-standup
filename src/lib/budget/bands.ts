@@ -97,6 +97,13 @@ export interface WindowVerdict {
   readonly elapsedHours: number;
 }
 
+/** The window whose unspent allowance is about to expire. */
+export interface Surplus {
+  readonly window: string;
+  readonly usage: number;
+  readonly remainingHours: number;
+}
+
 /**
  * The answer for an account: a band, or a stated reason there is none.
  *
@@ -115,6 +122,8 @@ export type BandDecision =
       readonly governing: WindowVerdict;
       /** Every window that produced a verdict, in the order evaluated. */
       readonly verdicts: readonly WindowVerdict[];
+      /** Present only when allowance is about to expire unused. */
+      readonly surplus?: Surplus;
     }
   | {
       readonly status: "unbanded";
@@ -183,6 +192,40 @@ export interface AccountBandInput {
    * exists to keep out. A window with no elapsed figure is skipped.
    */
   readonly elapsedHours: Readonly<Record<string, number>>;
+  /**
+   * Figures too doubtful to announce spare allowance on, though still good
+   * enough to band on. Any enabled window reading one rules surplus out.
+   */
+  readonly noSurplus?: ReadonlySet<UsageReadingKey>;
+}
+
+/**
+ * Surplus, or undefined. Every enabled window must have produced a verdict
+ * below wind_down on a trusted figure: a window nobody could read may be the
+ * exhausted one, and spare room in one window is no reason to start work that
+ * another says to stop.
+ */
+function findSurplus(
+  input: AccountBandInput,
+  enabled: readonly string[],
+  governing: Band,
+  verdicts: readonly WindowVerdict[],
+): Surplus | undefined {
+  if (BAND_SEVERITY[governing] >= BAND_SEVERITY.wind_down) return undefined;
+  if (verdicts.length !== enabled.length) return undefined;
+  const reads = (name: string) => input.windows[name]!.reads ?? DEFAULT_USAGE_READING;
+  if (enabled.some((name) => input.noSurplus?.has(reads(name)))) return undefined;
+
+  for (const verdict of verdicts) {
+    const { surplus, lengthHours } = input.windows[verdict.window]!;
+    if (surplus === undefined) continue;
+    const remainingHours = lengthHours - verdict.elapsedHours;
+    // Nothing left means the window has rolled over and the figure belongs to the one before.
+    if (remainingHours <= 0 || remainingHours > surplus.withinHoursOfReset) continue;
+    if (verdict.usage >= surplus.usageBelow) continue;
+    return { window: verdict.window, usage: verdict.usage, remainingHours };
+  }
+  return undefined;
 }
 
 /**
@@ -270,5 +313,12 @@ export function decideBand(input: AccountBandInput, budgetEnabled: boolean): Ban
     if (BAND_SEVERITY[verdict.band] > BAND_SEVERITY[governing.band]) governing = verdict;
   }
 
-  return { status: "banded", band: governing.band, governing, verdicts };
+  const surplus = findSurplus(input, enabled, governing.band, verdicts);
+  return {
+    status: "banded",
+    band: governing.band,
+    governing,
+    verdicts,
+    ...(surplus === undefined ? {} : { surplus }),
+  };
 }

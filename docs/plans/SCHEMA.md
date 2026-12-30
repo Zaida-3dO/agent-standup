@@ -1342,6 +1342,8 @@ with one account and stops making sense at two.
 | `usage_5h` | `numeric` null | **A cache, deliberately.** Derivable as the newest reported reading, but the planner needs it every poll and a `max()` over `tool_calls` per decision is the wrong trade. |
 | `usage_weekly` | `numeric` null | Same. |
 | `usage_at` | `timestamptz` null | When that snapshot was taken — a stale reading is worse than none. |
+| `usage_5h_at`, `usage_weekly_at` | `timestamptz` null | When each figure was itself taken: `usage_at` moves when either does. Surplus (§17.4) needs the figure's own age. |
+| `usage_5h_resets_at`, `usage_weekly_resets_at` | `timestamptz` null | When that window resets, where a reporter said. Places the account within the window when the caller gives no elapsed figure. |
 | `budget_windows` | `jsonb` null | **Per-account override of the `budget.windows` setting** (§17.7). Null = inherit the setting. Bands key off `account_id` and `plan_type` makes them mean different things — a metered account has no window to have boundaries in — so one global value cannot describe two accounts, which is the same test that keeps `vendor` a column rather than configuration. Same shape and same validator as the setting, including the cross-boundary check (§17.4). |
 
 ### `machine_accounts`
@@ -1574,6 +1576,14 @@ somewhere, and the somewhere is the point at which the system would be told to w
 it stops. The setting's validator samples the window across its length and rejects a value whose
 boundaries cross or leave the range, naming the moment it happens. A configuration format that cannot
 be inspected cannot be checked this way; a typed value can, and this is the check worth the most.
+
+#### Surplus
+
+A window may also carry `"surplus": {"withinHoursOfReset": <hours>, "usageBelow": <percent>}`. When at most that long
+remains and less than that is spent, the account's decision carries `surplus: {window, usage, remainingHours}`: allowance
+about to expire unused. It is not a boundary and changes no band. It is withheld when the governing band is `wind_down`
+or `stop`, when any enabled window lacks a verdict, or when any figure an enabled window reads is stale, missing or from
+a window that has since reset. There is no default.
 
 ### 17.5 Capabilities — still named values, and where they are validated
 
@@ -1886,6 +1896,7 @@ over.
 | Endpoint | Purpose |
 |---|---|
 | `POST /poll` | Launcher. Sends machine, live sessions, usage snapshot, pending source hashes. Returns zero or more dispatches, each with a server-composed prompt. |
+| `POST /usage` | An app reporting its own plan usage: `{machine, usage5h?, usageWeekly?, takenAt, resetsAt5h?, resetsAtWeekly?}`, figures in percent of the window used. Answers what was stored and the band of each of the machine's accounts. A reading no newer than the stored one is not written; `takenAt` may be at most five minutes ahead. Also `standup usage report`; no MCP tool. |
 | `POST /hook` | The dumb pipe. Sends event type, session, tool, command. Returns allow/deny for guarded patterns, or nudge text, or nothing. |
 | `POST /tool-calls` | Telemetry ingest (§10). One flush: `{sessionId, calls[]}` — the session on the envelope, because a flush is one session's work and it makes the assignment lookup once per request rather than once per record. Caps the big fields (truncating, marked) and refuses malformed measurements. Answers `201` with what the batch was attributed to, including `null` for a ghost session. Beside `/hook` rather than under `/items` because a ghost session has no item to nest under. |
 | `POST /sessions/{id}/register` | Handshake. Reports the hook variant and its protocol version; the **transport the registration arrived over is stamped by the adapter** and decides which hook variant the reply describes (§21). The reply says what to update, and whether the session may claim — which reflects `hook.require_registration_to_claim` (§21), not the version verdict alone. Registering with no version at all also returns `fetch` — where to get the hook and where to put it (§21). |
@@ -1958,11 +1969,11 @@ worst available outcome.
 
 **Shape.** `standup <noun> <verb>`, nouns `account` · `area` · `backfill` · `config` · `crew` ·
 `intervention` · `item` · `loop` · `machine` · `person` · `project` · `repo` · `score` · `service` ·
-`session` · `subtask` · `task`, plus `init`, `doctor`, `hook` and `mcp`, which name one thing each. A short
+`session` · `subtask` · `task` · `usage`, plus `init`, `doctor`, `hook` and `mcp`, which name one thing each. A short
 alias list covers the commands used constantly; aliases resolve to the same operation, so nothing
 downstream sees them.
 
-**This list is the whole list, and that matters more than its length.** Seven of these nouns carry a
+**This list is the whole list, and that matters more than its length.** Eight of these nouns carry a
 single verb — `backfill run`, `service info`, and the `project`/`task`/`subtask` creates among them —
 which is untidy, and tidying it would change what a person types for no structural gain. The list is
 recorded in full anyway, because a reader treating a shorter list as normative has a way to go wrong

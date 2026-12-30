@@ -436,7 +436,7 @@ export const SETTINGS_REGISTRY = {
     schema: budgetWindowsSchema,
     default: {},
     label: "Budget windows",
-    help: "Per window: whether it is enabled, how long it is, and where each of the last three bands begins. A boundary is a constant, a slope against elapsed time, or an ordered schedule. Boundaries that would cross at any moment in the window are refused, naming the moment.",
+    help: "Per window: whether it is enabled, how long it is, and where each of the last three bands begins. A boundary is a constant, a slope against elapsed time, or an ordered schedule. Boundaries that would cross at any moment in the window are refused, naming the moment. A window may also carry surplus {withinHoursOfReset, usageBelow}: unspent allowance about to expire is then flagged.",
     category: "Budget",
     appliesWhen: "next-call",
     sensitive: false,

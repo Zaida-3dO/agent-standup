@@ -91,6 +91,8 @@ export interface WindowDraft {
    * another.
    */
   readonly reads?: UsageReadingKey;
+  /** Carried through untouched, for the same reason as `reads`. */
+  readonly surplus?: BudgetWindow["surplus"];
   readonly boundaries: Readonly<Record<BandKey, BoundaryDraft>>;
 }
 
@@ -189,6 +191,7 @@ export function windowToDraft(window: BudgetWindow): WindowDraft {
     enabled: window.enabled,
     lengthHours: numberToField(window.lengthHours),
     ...(window.reads === undefined ? {} : { reads: window.reads }),
+    ...(window.surplus === undefined ? {} : { surplus: window.surplus }),
     boundaries: {
       selective: boundaryToDraft(window.boundaries.selective),
       windDown: boundaryToDraft(window.boundaries.windDown),
@@ -271,6 +274,7 @@ export function windowFromDraft(draft: WindowDraft): BudgetWindow | null {
     enabled: draft.enabled,
     lengthHours,
     ...(draft.reads === undefined ? {} : { reads: draft.reads }),
+    ...(draft.surplus === undefined ? {} : { surplus: draft.surplus }),
     boundaries: { selective, windDown, stop },
   };
 }

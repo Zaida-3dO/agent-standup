@@ -81,6 +81,7 @@ command	session	sweep	sweep
 command	session	takeover	takeover
 command	subtask	create	create_subtask
 command	task	create	create_task
+command	usage	report	report_usage
 noun	account
 noun	area
 noun	backfill
@@ -98,6 +99,7 @@ noun	service
 noun	session
 noun	subtask
 noun	task
+noun	usage
 summary	account	get	60bb322dd28395de
 summary	account	list	d652af4c84193378
 summary	account	update	dd225d86ce02cae8
@@ -177,6 +179,7 @@ summary	session	sweep	7bfc6289ad003fd0
 summary	session	takeover	b6b926b7ce0e655e
 summary	subtask	create	9066a624f6e1c7dd
 summary	task	create	c600777f833b662c
+summary	usage	report	dcebf086a93be1f5
 verbs	account	get list update
 verbs	area	create get list merge update
 verbs	backfill	run
@@ -194,3 +197,4 @@ verbs	service	info
 verbs	session	checkpoint claim heartbeat my-work progress register release shape sweep takeover
 verbs	subtask	create
 verbs	task	create
+verbs	usage	report

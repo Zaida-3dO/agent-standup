@@ -454,3 +454,183 @@ describeIfDb("the poll", () => {
     });
   });
 });
+
+// `report_usage` answers with the same bands as the poll, so it shares the
+// suite's database.
+describeIfDb("an app reporting its plan usage", () => {
+  const dbName = scratchDatabaseName("report_usage");
+  let prisma: PrismaClient;
+  let runtime: ServiceRuntime;
+
+  const hoursFromNow = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+  const window = {
+    ...constantWindow(50, 80, 95),
+    surplus: { withinHoursOfReset: 1, usageBelow: 40 },
+  };
+
+  beforeAll(async () => {
+    const scratchUrl = (await createMigratedScratchDatabase(testDatabaseUrl!, dbName)).url;
+    prisma = createTestPrismaClient(scratchUrl);
+    const snapshot = defaultSnapshot();
+    runtime = new ServiceRuntime({
+      transaction: prismaTransactionRunner(prisma),
+      resolveSnapshot: async () =>
+        ({
+          ...snapshot,
+          values: {
+            ...snapshot.values,
+            "budget.enabled": true,
+            "budget.windows": { fiveHour: window },
+          },
+        }) as SettingsSnapshot,
+    });
+  }, 60_000);
+
+  afterAll(async () => {
+    await prisma?.$disconnect();
+    await dropScratchDatabase(testDatabaseUrl!, dbName);
+  });
+
+  async function wire(name: string): Promise<void> {
+    await prisma.machine.create({ data: { name, sourceGlobs: [] } });
+    await prisma.account.create({
+      data: { id: name, vendor: "anthropic", displayName: name, planType: "subscription" },
+    });
+    await prisma.machineAccount.create({ data: { machineName: name, accountId: name } });
+  }
+
+  async function report(input: Record<string, unknown>, caller: { machine?: string } = {}) {
+    return (await runtime.call("report_usage", input, { caller })) as {
+      overrodeMachine: string | null;
+      usage: { status: string };
+      bands: Readonly<Record<string, BandDecision>>;
+    };
+  }
+
+  it("places the window from the reset time, and the poll then does the same", async () => {
+    await wire("app");
+    const result = await report({
+      machine: "app",
+      usage5h: 10,
+      takenAt: new Date().toISOString(),
+      resetsAt5h: hoursFromNow(0.5),
+    });
+
+    expect(result.usage.status).toBe("written");
+    expect(result.bands["app"]).toMatchObject({
+      status: "banded",
+      band: "free",
+      surplus: { window: "fiveHour", usage: 10 },
+    });
+    const polled = (await runtime.call("poll", { machine: "app" }, { caller: {} })) as {
+      bands: Record<string, BandDecision>;
+    };
+    expect(polled.bands["app"]).toMatchObject({ surplus: { window: "fiveHour" } });
+  });
+
+  it("does not let an older reading overwrite a newer one, figure or reset", async () => {
+    await wire("older");
+    const resetsAt = hoursFromNow(3);
+    await report({ machine: "older", usage5h: 85, takenAt: hoursFromNow(0), resetsAt5h: resetsAt });
+
+    const result = await report({
+      machine: "older",
+      usage5h: 1,
+      takenAt: hoursFromNow(-0.1),
+      resetsAt5h: hoursFromNow(0.5),
+    });
+
+    expect(result.usage.status).toBe("superseded");
+    expect(result.bands["older"]).toMatchObject({ band: "wind_down" });
+    const account = await prisma.account.findUniqueOrThrow({ where: { id: "older" } });
+    expect(account.usage5hResetsAt?.toISOString()).toBe(resetsAt);
+  });
+
+  it("claims no surplus on an old figure that a newer snapshot left in place", async () => {
+    await wire("carried");
+    await report({
+      machine: "carried",
+      usage5h: 10,
+      takenAt: hoursFromNow(-2),
+      resetsAt5h: hoursFromNow(0.5),
+    });
+
+    // Only the weekly figure is new, which makes `usageAt` recent again.
+    const result = await report({ machine: "carried", usageWeekly: 20, takenAt: hoursFromNow(0) });
+
+    expect(result.bands["carried"]).toMatchObject({ status: "banded" });
+    expect(result.bands["carried"]).not.toHaveProperty("surplus");
+  });
+
+  it("forgets a reset time that a newer figure has outlived", async () => {
+    await wire("rolled");
+    await report({
+      machine: "rolled",
+      usage5h: 90,
+      takenAt: hoursFromNow(-2),
+      resetsAt5h: hoursFromNow(-1),
+    });
+    await report({ machine: "rolled", usage5h: 5, takenAt: hoursFromNow(0) });
+
+    const account = await prisma.account.findUniqueOrThrow({ where: { id: "rolled" } });
+    expect(account.usage5hResetsAt).toBeNull();
+  });
+
+  it("keeps a stored reset when told null, and refuses a time that is not one", async () => {
+    await wire("nulls");
+    const resetsAt = hoursFromNow(3);
+    await report({
+      machine: "nulls",
+      usage5h: 96,
+      takenAt: hoursFromNow(-0.1),
+      resetsAt5h: resetsAt,
+    });
+    await report({ machine: "nulls", usage5h: 97, takenAt: hoursFromNow(0), resetsAt5h: null });
+
+    const account = await prisma.account.findUniqueOrThrow({ where: { id: "nulls" } });
+    expect(account.usage5hResetsAt?.toISOString()).toBe(resetsAt);
+    for (const takenAt of [null, 1_900_000_000]) {
+      const error = await report({ machine: "nulls", usage5h: 1, takenAt }).catch(
+        (e: unknown) => e,
+      );
+      expect((error as { code: string }).code).toBe("invalid_input");
+    }
+  });
+
+  it("records against the machine the token proves, whatever the report says", async () => {
+    await wire("proved");
+    await wire("claimed");
+    const result = await report(
+      { machine: "claimed", usage5h: 30, takenAt: hoursFromNow(0) },
+      { machine: "proved" },
+    );
+
+    expect(result.overrodeMachine).toBe("claimed");
+    const claimed = await prisma.account.findUniqueOrThrow({ where: { id: "claimed" } });
+    expect(claimed.usage5h).toBeNull();
+  });
+
+  it("claims no surplus once the window has reset, wherever the poller says it is", async () => {
+    await wire("passed");
+    await report({
+      machine: "passed",
+      usage5h: 10,
+      takenAt: hoursFromNow(-0.01),
+      resetsAt5h: hoursFromNow(-0.001),
+    });
+    const polled = (await runtime.call(
+      "poll",
+      { machine: "passed", elapsedHours: { fiveHour: 4.5 } },
+      { caller: {} },
+    )) as { bands: Record<string, BandDecision> };
+
+    expect(polled.bands["passed"]).not.toHaveProperty("surplus");
+  });
+
+  it("refuses a reading from the future, which would block every later one", async () => {
+    const error = await report({ machine: "ahead", usage5h: 1, takenAt: hoursFromNow(1) }).catch(
+      (e: unknown) => e,
+    );
+    expect((error as { code: string }).code).toBe("invalid_input");
+  });
+});

@@ -177,3 +177,27 @@ describe("the commands whose schema already coerces are left alone", () => {
     expect(input?.round).toBe("2");
   });
 });
+
+describe("usage report", () => {
+  it("sends the figures as numbers, fractions included, and the times as typed", async () => {
+    const at = "2026-08-31T12:00:00Z";
+    const { input, binding } = await inputFor([
+      ...["usage", "report", "--machine", "desktop", "--taken-at", at],
+      ...["--usage-5h", "41.5", "--usage-weekly", "62", "--resets-at-5h", at],
+    ]);
+    expect(binding.calls[0]?.operation).toBe("report_usage");
+    expect(input).toEqual({
+      machine: "desktop",
+      takenAt: at,
+      usage5h: 41.5,
+      usageWeekly: 62,
+      resetsAt5h: at,
+    });
+  });
+
+  it("refuses a figure that is not a number", async () => {
+    const { outcome, binding } = await inputFor(["usage", "report", "--usage-5h", "lots"]);
+    expect(outcome.exitCode).toBe(EXIT.MALFORMED);
+    expect(binding.calls).toHaveLength(0);
+  });
+});

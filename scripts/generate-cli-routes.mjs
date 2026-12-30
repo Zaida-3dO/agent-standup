@@ -149,6 +149,7 @@ export const UNWRAP = {
   get_fleet: null,
   get_needs_you: null,
   poll: null,
+  report_usage: null,
   readiness: null,
 
   // ── Settings: every one returns its result unwrapped ────────────────

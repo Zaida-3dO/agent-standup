@@ -690,6 +690,14 @@ export const GENERATED_ROUTES: Readonly<Record<string, GeneratedRoute>> = Object
     sendsBody: true,
     unwrapKey: null,
   },
+  report_usage: {
+    method: "POST",
+    path: "/api/usage",
+    pathFields: {},
+    queryFields: {},
+    sendsBody: true,
+    unwrapKey: null,
+  },
   request_review: {
     method: "POST",
     path: "/api/items/{id}/review-requests",
