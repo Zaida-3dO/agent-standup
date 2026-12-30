@@ -23,6 +23,7 @@
 // command.
 
 /** The event types the hook understands. Anything else is refused. */
+import { hideSecrets } from "../telemetry/hide-secrets";
 import { readCommandOverrideClaim, readOverrideClaim, type OverrideClaim } from "./override";
 
 export const HOOK_EVENT_TYPES = ["PreToolUse", "PostToolUse", "Stop"] as const;
@@ -229,5 +230,7 @@ function readToolResult(value: unknown): string | undefined {
   }
 
   if (text.length === 0) return undefined;
-  return text.length > MAX_TOOL_RESULT_CHARS ? text.slice(0, MAX_TOOL_RESULT_CHARS) : text;
+  // Secrets out before the cut, because half a key does not look like one;
+  // read a little past it, but not a whole file's worth on every call.
+  return hideSecrets(text.slice(0, 2 * MAX_TOOL_RESULT_CHARS)).slice(0, MAX_TOOL_RESULT_CHARS);
 }

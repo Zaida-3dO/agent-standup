@@ -102,12 +102,13 @@ import { defineOperation } from "../operation";
 import type { ServiceContext, TransactionHandle } from "../context";
 import {
   MAX_BATCH_SIZE,
-  MAX_COMMAND_CHARS,
   MAX_PATHS,
   MAX_SESSION_ID_CHARS,
   MAX_TOOL_CHARS,
-  capPaths,
+  TRUNCATION_MARKER,
   capText,
+  keepCommand,
+  keepPaths,
 } from "@/lib/telemetry/contract";
 import { costForModel } from "@/lib/telemetry/pricing";
 import {
@@ -237,6 +238,11 @@ const inputSchema = z
     calls: z.array(recordSchema).min(1).max(MAX_BATCH_SIZE),
   })
   .strict();
+
+/** Whether a cap shortened it, as opposed to a secret having been taken out. */
+function wasCut(raw: string, kept: string): boolean {
+  return kept.endsWith(TRUNCATION_MARKER) && !raw.endsWith(TRUNCATION_MARKER);
+}
 
 export type RecordToolCallsInput = z.infer<typeof inputSchema>;
 
@@ -546,16 +552,19 @@ export const recordToolCalls = defineOperation({
       if (tool !== call.tool) truncatedFields += 1;
 
       const rawCommand = call.command ?? null;
-      const command = rawCommand === null ? null : capText(rawCommand, MAX_COMMAND_CHARS);
-      if (command !== rawCommand) truncatedFields += 1;
+      const command = rawCommand === null ? null : keepCommand(rawCommand);
+      if (command !== null && wasCut(rawCommand!, command)) truncatedFields += 1;
 
       const rawPaths = call.paths ?? [];
-      const paths = capPaths(rawPaths);
+      const paths = keepPaths(rawPaths);
       // One count for the list, however many ways it was cut: a caller
       // acting on this number wants "is this payload too big", not a tally
       // of individual entries, and counting per entry would let one wide
       // glob dwarf every other signal in the figure.
-      if (rawPaths.length > MAX_PATHS || paths.some((path, index) => path !== rawPaths[index])) {
+      if (
+        rawPaths.length > MAX_PATHS ||
+        paths.some((path, index) => wasCut(rawPaths[index]!, path))
+      ) {
         truncatedFields += 1;
       }
 

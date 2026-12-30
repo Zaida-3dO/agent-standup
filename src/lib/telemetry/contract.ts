@@ -50,6 +50,8 @@
 // does not validate — it constructs), the spool's file format, and the
 // database write. Those belong to the side that owns them.
 
+import { hideSecrets } from "./hide-secrets";
+
 /**
  * The longest `command` text kept, in characters.
  *
@@ -181,6 +183,31 @@ export function capText(value: string, limit: number): string {
  */
 export function capPaths(paths: readonly string[]): string[] {
   return paths.slice(0, MAX_PATHS).map((path) => capText(path, MAX_PATH_CHARS));
+}
+
+/**
+ * How much of a value is read for secrets, as a multiple of what is kept.
+ *
+ * Secrets go before the cap, because half a key does not look like one. But
+ * the ingest takes a batch of commands of any length, and reading all of a
+ * pasted file to keep its first few kilobytes is work nobody gets back.
+ */
+const READ_PER_KEPT = 4;
+
+function keepText(value: string, limit: number): string {
+  const read = limit * READ_PER_KEPT;
+  if (value.length <= read) return capText(hideSecrets(value), limit);
+  return capText(hideSecrets(value.slice(0, read)) + TRUNCATION_MARKER, limit);
+}
+
+/** A command as it is recorded: secret values out, then the cap. */
+export function keepCommand(command: string): string {
+  return keepText(command, MAX_COMMAND_CHARS);
+}
+
+/** A path list as it is recorded: secret values out of each, then both caps. */
+export function keepPaths(paths: readonly string[]): string[] {
+  return capPaths(paths.slice(0, MAX_PATHS).map((path) => keepText(path, MAX_PATH_CHARS)));
 }
 
 /**

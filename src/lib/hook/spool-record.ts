@@ -49,8 +49,9 @@ import {
   MAX_SESSION_ID_CHARS,
   MAX_TOOL_CHARS,
   TRUNCATION_MARKER,
-  capPaths as capPathList,
   capText,
+  keepCommand,
+  keepPaths,
 } from "@/lib/telemetry/contract";
 
 export {
@@ -212,7 +213,7 @@ export function capPaths(value: unknown): readonly string[] | undefined {
     if (trimmed.length > 0) cleaned.push(trimmed);
   }
   if (cleaned.length === 0) return undefined;
-  return capPathList(cleaned);
+  return keepPaths(cleaned);
 }
 
 export interface BuildRecordOptions {
@@ -245,7 +246,10 @@ export function buildRecord(options: BuildRecordOptions): SpooledToolCall | unde
   const tool = label(event.tool, MAX_TOOL_CHARS);
   if (tool === undefined) return undefined;
 
-  const command = event.command === undefined ? undefined : label(event.command, MAX_COMMAND_CHARS);
+  const command =
+    event.command === undefined
+      ? undefined
+      : label(keepCommand(event.command.trim()), MAX_COMMAND_CHARS);
   const paths = capPaths(options.paths);
   // `model` and `effort` are identifiers, so they share the tool name's
   // bound rather than having one invented for them — a vendor model ID is

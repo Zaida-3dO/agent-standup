@@ -31,9 +31,14 @@
 import { z } from "zod";
 import { defineOperation } from "../operation";
 import type { ServiceContext } from "../context";
-import { INTERVENTION_OUTCOMES } from "../../interventions/capture";
-import { MAX_CAPTURED_COMMAND } from "../../interventions/capture";
+import {
+  INTERVENTION_OUTCOMES,
+  MAX_CAPTURED_COMMAND,
+  MAX_CAPTURED_MESSAGE,
+  MAX_CAPTURED_REASON,
+} from "../../interventions/capture";
 import { scoreBlockedFirings } from "../telemetry/score-blocked-firings";
+import { hideSecrets } from "@/lib/telemetry/hide-secrets";
 
 const captureSchema = z
   .object({
@@ -51,8 +56,8 @@ const captureSchema = z
       .string()
       .max(MAX_CAPTURED_COMMAND + 32)
       .optional(),
-    message: z.string().max(2000).optional(),
-    overrideReason: z.string().trim().min(1).max(1000).optional(),
+    message: z.string().max(MAX_CAPTURED_MESSAGE).optional(),
+    overrideReason: z.string().trim().min(1).max(MAX_CAPTURED_REASON).optional(),
   })
   .strict();
 
@@ -177,9 +182,9 @@ export const recordIntervention = defineOperation({
         capture.level,
         capture.phase,
         capture.tool ?? null,
-        capture.command ?? null,
-        capture.message ?? null,
-        capture.overrideReason ?? null,
+        capture.command == null ? null : hideSecrets(capture.command),
+        capture.message == null ? null : hideSecrets(capture.message),
+        capture.overrideReason == null ? null : hideSecrets(capture.overrideReason),
       );
       const row = rows[0]!;
       recorded.push({ id: String(row.id), entryId: row.entry_id });

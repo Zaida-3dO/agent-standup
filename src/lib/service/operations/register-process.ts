@@ -17,6 +17,7 @@ import { z } from "zod";
 import { ConflictError } from "../errors";
 import { defineOperation } from "../operation";
 import type { ServiceContext } from "../context";
+import { hideSecrets } from "@/lib/telemetry/hide-secrets";
 import { normaliseExecutable } from "@/lib/kill/parse";
 
 const inputSchema = z
@@ -126,7 +127,8 @@ export const registerProcess = defineOperation({
       executable,
       input.sessionId,
       rootSessionId,
-      input.description ?? null,
+      // The registrant often passes the command line it started.
+      input.description === undefined ? null : hideSecrets(input.description),
     );
     return toProcessRecord(rows[0]!);
   },

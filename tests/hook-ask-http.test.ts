@@ -72,6 +72,17 @@ describe("the request", () => {
     expect(url).toBe("http://server.invalid/api/hook");
   });
 
+  it("takes secret values out of the command before it leaves the machine", async () => {
+    const fetch = responding({ decision: "allow" });
+    await ask(fetch)({ ...EVENT, command: "API_KEY=hunter2 npm start && git push" });
+
+    const [, init] = (fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      { body: string },
+    ];
+    expect(JSON.parse(init.body).command).toBe("API_KEY=*** npm start && git push");
+  });
+
   it("sends a tool result when the event carries one", async () => {
     const fetch = responding({ decision: "allow" });
     await ask(fetch)({ ...EVENT, eventType: "PostToolUse", toolResult: "3 files changed" });

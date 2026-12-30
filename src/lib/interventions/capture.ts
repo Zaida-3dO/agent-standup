@@ -31,6 +31,7 @@
 // path, a backfill and a test have different needs. `buildCaptures` is the
 // seam — whoever writes reads that value.
 
+import { hideSecrets } from "../telemetry/hide-secrets";
 import { isBlockingLevel, type InterventionFinding } from "./types";
 
 /** What an intervention did on the call it fired on. */
@@ -47,6 +48,10 @@ export type InterventionOutcome = (typeof INTERVENTION_OUTCOMES)[number];
  * whole one and concludes the guard fired on something it did not see.
  */
 export const MAX_CAPTURED_COMMAND = 200;
+
+/** The longest message and reason `record_intervention` accepts. */
+export const MAX_CAPTURED_MESSAGE = 2000;
+export const MAX_CAPTURED_REASON = 1000;
 
 /** One firing, ready to be written. */
 export interface InterventionCapture {
@@ -174,7 +179,9 @@ export function buildCaptures(
   context: CaptureContext,
 ): InterventionCapture[] {
   return findings.map((finding) => {
-    const command = context.command === undefined ? undefined : truncateCommand(context.command);
+    // Hidden before it is cut: half a key does not look like one.
+    const command =
+      context.command === undefined ? undefined : truncateCommand(hideSecrets(context.command));
     const outcome = outcomeFor(finding, context);
     // The reason rides only the rows it actually excused. Attaching it to
     // every row on the call would credit a reason to findings it did not
@@ -191,8 +198,10 @@ export function buildCaptures(
       phase: finding.phase,
       ...(context.tool === undefined ? {} : { tool: context.tool }),
       ...(command === undefined ? {} : { command }),
-      message: finding.messages.plain,
-      ...(overrideReason === undefined || overrideReason === "" ? {} : { overrideReason }),
+      message: hideSecrets(finding.messages.plain).slice(0, MAX_CAPTURED_MESSAGE),
+      ...(overrideReason === undefined || overrideReason === ""
+        ? {}
+        : { overrideReason: hideSecrets(overrideReason).slice(0, MAX_CAPTURED_REASON) }),
     };
   });
 }
