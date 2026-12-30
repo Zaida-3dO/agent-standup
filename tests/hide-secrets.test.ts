@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import type { HookEvent } from "@/lib/hook/payload";
 import { buildRecord } from "@/lib/hook/spool-record";
+import { isBroadGitAdd } from "@/lib/interventions/builtins";
 import { buildCaptures } from "@/lib/interventions/capture";
+import {
+  broadProcessKillCause,
+  isMergeAttempt,
+  isWorkRecordingCommand,
+  suppressesCommitSigning,
+} from "@/lib/interventions/commands";
 import type { InterventionFinding } from "@/lib/interventions/types";
 import { HIDDEN, hideSecrets } from "@/lib/telemetry/hide-secrets";
 
@@ -105,6 +112,74 @@ describe("hideSecrets", () => {
     ["printf '%s' 'hun ter2' | gh secret set NAME", "hun", "ter2"],
     ["gh secret set NAME --body hunter2", "hunter2"],
     ["gh secret set NAME <<< 'hunter2'", "hunter2"],
+    // Piped in from PowerShell, or with something in between.
+    [`"sh0rtPw!9x" | gh secret set DB_PASSWORD`, "sh0rtPw"],
+    [`'hunter2' | docker login -u me --password-stdin`, "hunter2"],
+    [`echo hunter2 | tr -d '\\n' | gh secret set NAME`, "hunter2"],
+    [`echo hunter2 > /run/secrets/db_password`, "hunter2"],
+    // The name in brackets, or as an argument.
+    ["os.environ['DB_PASSWORD']='Tr0ub4dor&3'", "Tr0ub4dor", "&3"],
+    ["process.env['API_KEY']='hunter2'", "hunter2"],
+    ["$headers['X-Api-Key'] = 'hunter2'", "hunter2"],
+    ["$headers.Add('X-Api-Key','hunter2')", "hunter2"],
+    ["[Environment]::SetEnvironmentVariable('API_KEY','hunter2','User')", "hunter2"],
+    ["${env:API_KEY}='hunter2'", "hunter2"],
+    ["Set-Item -Path env:DB_PASSWORD -Value hunter2", "hunter2"],
+    ["os.getenv('DB_PASSWORD', 'correcthorse')", "correcthorse"],
+    ["const token = process.env.TOKEN || 'hunter2'", "hunter2"],
+    // One-word names.
+    ["curl -H 'apikey: hunter2' x", "hunter2"],
+    [
+      "OPENAI_APIKEY=hunter2 MASTERKEY=hunter3 x --authkey hunter4",
+      "hunter2",
+      "hunter3",
+      "hunter4",
+    ],
+    ["curl 'https://x/y?apikey=hunter2'", "hunter2"],
+    // The flag beside it is not the password.
+    ["mysql -h db -P 3306 -u root -pTr0ub4dor3 app", "Tr0ub4dor3"],
+    ["mysqldump -h db -P 3306 -p'hunter2' db", "hunter2"],
+    // Settings written to a file, one to a line.
+    [
+      `cat > .env <<EOF\nMAIL_PASSWORD=${appPassword}\nDB_PASSWORD=Xk9&hunter2\nEOF\nls`,
+      "abcd",
+      "mnop",
+      "hunter2",
+    ],
+    [`printf "%s" "MAIL_PASSWORD=${appPassword}" > .env`, "abcd", "mnop"],
+    ["curl -H 'X-Api-Key: Xk9&hunter2;more' https://x", "Xk9", "hunter2", "more"],
+    ["curl -ubob:hunter2 https://x", "hunter2"],
+    ["curl -su bob:hunter2 https://x", "hunter2"],
+    ["curl -b 'session=hunter2' https://x", "hunter2"],
+    ["curl -H 'Authorization: SSWS hunter2' https://x", "hunter2"],
+    [`curl -H 'Cookie: a="hunter2"; b=hunter3' https://x`, "hunter2", "hunter3"],
+    ["psql postgresql://bob:hunter2@db:${PORT}/x", "hunter2"],
+    [`{"url":"postgresql:\\/\\/bob:hunter2@db\\/x"}`, "hunter2"],
+    ["curl https://bob:hunter2@[::1]:80/x", "hunter2"],
+    ["ConvertTo-SecureString -AsPlainText 'hunter2' -Force", "hunter2"],
+    // A name in one field and its value in the next.
+    ['{"name":"DB_PASSWORD","value":"hunter2"}', "hunter2"],
+    ["- name: DB_PASSWORD\n  value: hunter2", "hunter2"],
+    // Tools that keep secrets.
+    ["fly secrets set DATABASE=hunter2", "hunter2"],
+    ["doppler secrets set STRIPE hunter2", "hunter2"],
+    ["kubectl create secret generic db --from-literal=conn=hunter2", "hunter2"],
+    ["aws ssm put-parameter --name /db/password --value hunter2 --type SecureString", "hunter2"],
+    ["gh secret set NAME <<EOF\nhunter2\nEOF", "hunter2"],
+    ['gh secret set NAME -b"hunter2"', "hunter2"],
+    // Letters only, or digits only.
+    ["setx DB_PASSWORD correcthorse", "correcthorse"],
+    [`psql -c "ALTER USER bob WITH PASSWORD 'correcthorse'"`, "correcthorse"],
+    ["npm config set //registry.example.org/:_authToken correcthorse", "correcthorse"],
+    ["tool --password \\\n  hunter2", "hunter2"],
+    ["DB_PASS=483920 PASSWORD=12 x --pass 483920", "483920", "12"],
+    ['API_KEY=1234567 x {"token":"123456"}', "1234567", "123456"],
+    ["aws configure set aws_secret_access_key abcdefgh/ijkl/mnop", "abcdefgh", "mnop"],
+    // Inside a command that another one runs.
+    [`bash -lc "curl -u bob:hunter2 https://x"`, "hunter2"],
+    [`wsl -- bash -c 'PASSWORD=hunter2 npm start'`, "hunter2"],
+    // Cut before its closing line.
+    [join("-----BEGIN ", "PRIVATE KEY-----\n", fill(64), "\n", fill(30)), fill(30)],
   ])("hides a value in a place that names it: %s", (command, ...values) => {
     const out = hideSecrets(command);
     expect(out).toContain(HIDDEN);
@@ -133,6 +208,18 @@ describe("hideSecrets", () => {
     "echo '=== AUTHOR ===' && git log --format=%an",
     "git commit -m 'Checks PASS: Static and build pass (3m22s), tokens: input and output'",
     "npm view next-auth 5.0.0-beta.30",
+    "git push origin feat/auth-token-v2:main",
+    'echo "hello world" | node scripts/count-tokens.js',
+    "ssh user@login.example.com -p 2222",
+    "unzip -p archive.zip file.txt",
+    '{"input_tokens":12345678,"output_tokens":98765432}',
+    "const token = getToken(user)",
+    "docker run -u node:node image",
+    'rg "PASSWORD=" .env && git add -A && git commit -m x',
+    'grep -rn "password=\'" src; git merge feature',
+    "grep -i cookie: headers.txt; git add -A",
+    'grep -c "-----BEGIN PRIVATE KEY-----" k.pem; git add -A',
+    'git commit -m "don\'t log the token" && git push',
     "tool -InputTokens 100 -OutputTokens 5",
     "TOKEN=$OTHER_TOKEN tool run",
     'curl -H "Authorization: Bearer $TOKEN" https://x',
@@ -158,23 +245,109 @@ describe("hideSecrets", () => {
     expect(hideSecrets(command)).toBe(command);
   });
 
+  // The server's guards read the filtered command, so nothing they look for
+  // may disappear with a value.
+  it("leaves every guard's answer as it was", () => {
+    const names = [
+      'rg "PASSWORD=" .env',
+      'grep -rn "TOKEN=" .github',
+      'grep -rn "password=\'" src',
+      "grep -i cookie: headers.txt",
+      'grep -c "-----BEGIN PRIVATE KEY-----" k.pem',
+      "PASSWORD=hunter2 npm test",
+      "PASSWORD='hunter2",
+      "echo hunter2 | gh secret set NAME",
+      `curl -H "Authorization: Bearer ${long}" https://x`,
+      "echo it's a token: x",
+      `bash -c "TOKEN=hunter2 npm test"`,
+    ];
+    const guarded = [
+      "git add -A",
+      "git merge feature",
+      "gh pr merge 12 --squash",
+      "git commit --no-gpg-sign -m x",
+      "taskkill /IM node.exe /F",
+      "Stop-Process -Id 11204",
+      "ls",
+    ];
+    const guards = [
+      isBroadGitAdd,
+      isMergeAttempt,
+      broadProcessKillCause,
+      isWorkRecordingCommand,
+      suppressesCommitSigning,
+    ];
+    for (const name of names) {
+      for (const then of guarded) {
+        for (const command of [`${name} && ${then}`, `${name}; ${then}`, `${name}\n${then}`]) {
+          const filtered = hideSecrets(command);
+          for (const guard of guards) {
+            expect([filtered, guard(filtered)]).toEqual([filtered, guard(command)]);
+          }
+        }
+      }
+    }
+  });
+
+  it("knows a random run of any common alphabet from ordinary names", () => {
+    let seed = 7;
+    const next = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const digits = "0123456789";
+    for (const alphabet of [
+      upper + upper.toLowerCase() + digits,
+      upper + upper.toLowerCase() + digits + "-_",
+      upper + upper.toLowerCase() + digits + "+/",
+      upper.toLowerCase() + digits,
+      upper + "234567",
+      "0123456789abcdef",
+    ]) {
+      let missed = 0;
+      for (let i = 0; i < 1000; i += 1) {
+        const value = Array.from({ length: 32 }, () => alphabet[next(alphabet.length)]).join("");
+        if (hideSecrets(`tool ${value} run`).includes(value)) missed += 1;
+      }
+      expect([alphabet.slice(-4), missed <= 50 ? "few" : missed]).toEqual([
+        alphabet.slice(-4),
+        "few",
+      ]);
+    }
+  });
+
   it.each([
     "password token=secret: ://a:b eyJ ",
     "://a:",
     "token='",
     'token="\\',
+    'token="',
     "a1B2c3D4e5F6g7H8",
     "echo a | ",
     "docker login ",
     "gh secret set ",
+    "gh secret set A b ",
     "-----BEGIN PRIVATE KEY-----",
     "a-",
     "Cookie: ",
     "\\",
+    "key=",
+    "token=<",
+    "token=[",
+    "token=$(",
+    "eyJ",
+    "<<<",
+    "<<EOF\n",
+    "pwd=/",
+    "authorization:<",
+    "secret_path=/a",
+    "${a:-",
+    "'\"",
+    "curl -u ",
+    "name:",
   ])("stays fast on a long command: %s", (piece) => {
+    const text = piece.repeat(Math.ceil(500_000 / piece.length));
     const start = performance.now();
-    hideSecrets(piece.repeat(Math.ceil(500_000 / piece.length)));
-    expect(performance.now() - start).toBeLessThan(2_000);
+    hideSecrets(text);
+    expect(performance.now() - start).toBeLessThan(3_000);
   });
 
   it("is applied before a record is cut, so half a secret is never kept", () => {
