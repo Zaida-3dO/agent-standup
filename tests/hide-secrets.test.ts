@@ -240,6 +240,8 @@ describe("hideSecrets", () => {
     `printf ${"B".repeat(64)}`,
     `docker pull image@sha256:${hex(64)}`,
     "cat /tmp/0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0/tasks/0f1e2d3c-4b5a-4968-8776-a5b4c3d2e1f0.txt",
+    "ls snapshots/web-admin-orders-20260102030405-01J8Z3K5M7N9P1Q3R5S7T9V1W3.png",
+    "curl http://localhost:3000/admin/orders/cm1a2b3c4d5e6f7g8h9i0j1k2",
     "npx vitest run tests/claim-release-heartbeat-checkpoint-note.test.ts src/lib/Operations2.ts",
   ])("leaves an ordinary command alone: %s", (command) => {
     expect(hideSecrets(command)).toBe(command);

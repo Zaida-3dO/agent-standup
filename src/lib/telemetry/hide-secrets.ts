@@ -731,6 +731,8 @@ function findArgumentSecrets(
 
 const RUN = /[A-Za-z0-9+/_-]{24,}={0,2}/g;
 const UUID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi;
+/** Record ids that start with the time: a fixed length, and a first pair a random value has once in 1,300. */
+const TIMED_ID = /(?<![A-Za-z0-9])(?:01[0-9A-HJKMNP-TV-Z]{24}|c[lm][a-z0-9]{23})(?![A-Za-z0-9])/g;
 const COMMIT = /(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])/g;
 
 interface Shape {
@@ -776,7 +778,7 @@ function shapeOf(text: string): Shape {
  * what is allowed.
  */
 function looksRandom(run: string): boolean {
-  const rest = run.replace(UUID, " ").replace(COMMIT, " ");
+  const rest = run.replace(UUID, " ").replace(TIMED_ID, " ").replace(COMMIT, " ");
   const parts = rest.split(/[^A-Za-z0-9]+/).filter((part) => part !== "");
   for (const part of parts) {
     if (part.length < 20) continue;
